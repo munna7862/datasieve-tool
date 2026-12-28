@@ -2,14 +2,14 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { checkText, cleanText, mount } from '../demo/app.js';
+import { checkText, cleanText, mount, processJob, type Processor } from '../demo/app.js';
 
 const html = readFileSync(resolve(process.cwd(), 'demo/index.html'), 'utf8');
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 let blobs: Blob[] = [];
 let revoked: string[] = [];
 
-function load(): void {
+function load(process?: Processor): void {
   document.documentElement.innerHTML = html.replace(/^<!doctype html>\s*<html[^>]*>/i, '').replace(/<\/html>\s*$/i, '');
   blobs = [];
   revoked = [];
@@ -20,21 +20,22 @@ function load(): void {
       return `blob:test/${blobs.length}`;
     },
     (url) => revoked.push(url),
+    process,
   );
 }
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 function paste(text: string): void {
   $<HTMLTextAreaElement>('text').value = text;
 }
-async function press(id: 'check' | 'clean'): Promise<void> {
+async function press(id: 'check' | 'clean' | 'preview'): Promise<void> {
   if (id === 'check') $<HTMLFormElement>('check-form').dispatchEvent(new Event('submit', { cancelable: true }));
-  else $<HTMLButtonElement>('clean').click();
+  else $<HTMLButtonElement>(id).click();
   await flush();
   await flush();
 }
 
 describe('demo page markup', () => {
-  beforeEach(load);
+  beforeEach(() => load());
 
   it('labels every control and announces results politely', () => {
     for (const control of Array.from(document.querySelectorAll('input, select, textarea'))) {
@@ -60,7 +61,7 @@ describe('demo page markup', () => {
 });
 
 describe('demo behavior', () => {
-  beforeEach(load);
+  beforeEach(() => load());
 
   it('asks for input when nothing is given', async () => {
     await press('check');
@@ -169,7 +170,7 @@ function setDelimiter(value: string, notify = true): void {
 }
 
 describe('demo with slow file reads', () => {
-  beforeEach(load);
+  beforeEach(() => load());
 
   it('lets only the newest action render when an older read finishes last', async () => {
     const a = deferredFile('a.csv', 'id,cmd\n1,=calc\n');
@@ -278,4 +279,58 @@ describe('demo helpers', () => {
     expect(mixed.lineEnding).toBe('LF');
     expect(checkText('x\n', ',').report.rowCount).toBe(0);
   });
+});
+
+describe('cleaning preview', () => {
+  beforeEach(() => load());
+
+  it('requires opt-in and shows counts without creating output or changing input', async () => {
+    const source = 'id,cmd\n1, =synthetic\n,\n';
+    paste(source);
+    await press('preview');
+    expect($('status').className).toBe('error');
+    for (const id of ['trim', 'escape-formulas', 'drop-blank-rows']) {
+      $<HTMLInputElement>(id).checked = true;
+    }
+    await press('preview');
+    expect($('status').textContent).toContain('Blank rows removed: 1. Cells trimmed: 1. Formula cells escaped: 1.');
+    expect($('status').textContent).toContain('Issues after: 0.');
+    expect($('status').textContent).not.toContain('synthetic');
+    expect($<HTMLTextAreaElement>('text').value).toBe(source);
+    expect(blobs).toHaveLength(0);
+    await press('clean');
+    await press('preview');
+    expect(revoked).toEqual(['blob:test/1']);
+    expect($('download').hasAttribute('href')).toBe(false);
+  });
+
+  it('retains exact totals beyond the diagnostic cap', async () => {
+    paste('value\n' + '=x\n'.repeat(1002));
+    await press('check');
+    expect($('totals').textContent).toContain('formula risk 1002');
+    expect($('issues-caption').textContent).toContain('first 1000 of 2003');
+    expect(document.querySelectorAll('#issues tbody tr')).toHaveLength(1000);
+  });
+});
+
+it('aborts superseded processing and ignores a late export even if cancellation loses the race', async () => {
+  let finish!: () => void;
+  let oldSignal!: AbortSignal;
+  load(async (job, signal) => {
+    if (!job.options) return processJob(job);
+    oldSignal = signal;
+    await new Promise<void>(resolve => { finish = resolve; });
+    return processJob(job);
+  });
+  paste('a\n x\n');
+  $<HTMLInputElement>('trim').checked = true;
+  await press('clean');
+  expect($('status').textContent).toBe('Working…');
+  await press('check');
+  expect(oldSignal.aborted).toBe(true);
+  finish();
+  await flush();
+  expect(blobs).toHaveLength(0);
+  expect($('totals').textContent).toBe('cell whitespace 1');
+  expect($('details').hidden).toBe(false);
 });
