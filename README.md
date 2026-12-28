@@ -71,7 +71,7 @@ npm run build
 npx --yes serve demo   # or any static file server
 ```
 
-Open the page, choose a file or paste text, and press **Check**. The page reads the file with the browser's own file API, so it never leaves your computer. All cleaning options start unchecked. Only the newest Check or Clean shows its result: changing the file, text, delimiter or an option clears what is shown and withdraws the previous download link.
+Open the page, choose a file or paste text, and press **Check**. The page reads the file with the browser's own file API, so it never leaves your computer. All cleaning options start unchecked. Choose **Preview changes** to see proposed change counts and remaining issues without a download. **Make cleaned copy** creates a separate download. The original stays untouched. Only the newest check, preview or export shows its result: changing the file, text, delimiter or an option clears what is shown and withdraws the previous download link.
 
 ## Input rules
 
@@ -111,3 +111,7 @@ All test data is synthetic. See [Issue #1](../../issues/1) for how the work was 
 ## License
 
 MIT
+
+### Browser processing and limits
+
+Serve the built demo locally as above. Checking, previewing and exporting use the same local JavaScript bundle in a module worker. Editing inputs stops pending processing. If worker construction is unavailable, processing runs on the page and large files may briefly block interaction. File decoding and rendering still run on the page. The table lists the first 1,000 issues in order, with exact totals by code. On narrow screens focus the issue region and use horizontal scrolling. Preview rows and lines refer to the proposed output. A cell can count toward both trimming and escaping.

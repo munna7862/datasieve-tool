@@ -10,7 +10,12 @@
       @media (prefers-color-scheme: dark) { :root { --fg: #ececec; --bg: #161616; --muted: #c4c4c4; --line: #6b6b6b; --accent: #8ab4f8; --warn: #f0b35a; --err: #f2867e; } }
       body { font: 16px/1.5 system-ui, sans-serif; color: var(--fg); background: var(--bg); max-width: 60rem; margin: 0 auto; padding: 1rem; }
       .hint { color: var(--muted); }
-      fieldset { border: 1px solid var(--line); border-radius: 6px; margin: 1rem 0; padding: 0.75rem 1rem; }
+      * { box-sizing: border-box; }
+      input, select { max-width: 100%; }
+      button { margin-block: 0.4rem; }
+      .scroll { overflow-x: auto; }
+      #totals { overflow-wrap: anywhere; }
+      fieldset { min-width: 0; border: 1px solid var(--line); border-radius: 6px; margin: 1rem 0; padding: 0.75rem 1rem; }
       label { display: inline-block; margin: 0.25rem 0.75rem 0.25rem 0; }
       textarea { width: 100%; min-height: 8rem; font: 14px/1.4 ui-monospace, monospace; color: inherit; background: inherit; border: 1px solid var(--line); }
       button, select, input { font: inherit; }
@@ -54,6 +59,7 @@
         </fieldset>
 
         <button id="check" type="submit">Check</button>
+        <button id="preview" type="button">Preview changes</button>
         <button id="clean" type="button">Make cleaned copy</button>
       </form>
 
@@ -61,6 +67,8 @@
         <h2 id="results-heading">Results</h2>
         <p id="status" role="status" aria-live="polite">No file checked yet.</p>
         <p id="download-wrap" hidden><a id="download" download="cleaned.csv">Download the cleaned copy</a></p>
+        <p id="totals" aria-live="polite"></p>
+        <div hidden id="details" class="scroll" role="region" aria-label="Issue details" tabindex="0">
         <table id="issues" hidden>
           <caption id="issues-caption">Issues</caption>
           <thead>
@@ -68,6 +76,7 @@
           </thead>
           <tbody></tbody>
         </table>
+        </div>
       </section>
 
       <p class="hint">Formula-risk mitigation lowers, but does not remove, the risk in every spreadsheet app. DataSieve does not detect personal data or check compliance.</p>
