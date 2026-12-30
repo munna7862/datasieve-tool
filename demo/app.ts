@@ -54,6 +54,59 @@ export function processJob({ text, delimiter, options, preview }: Job) {
 }
 
 type Result = ReturnType<typeof processJob>;
+type ReportStage = 'input' | 'proposed' | 'cleaned';
+type ReportSnapshot = { stage: ReportStage; report: Report; lines: Result['lines'] };
+
+// Keep this export schema intentionally separate from the worker result. Do not
+// export arbitrary messages, text, paths, titles or cleaned CSV output.
+const ISSUE_CODES = [
+  'empty_file', 'empty_header', 'duplicate_header', 'ragged_row',
+  'blank_row', 'duplicate_row', 'cell_whitespace', 'formula_risk',
+] as const;
+const REPORT_DETAIL_LIMIT = 1000;
+const issueCodes: ReadonlySet<string> = new Set(ISSUE_CODES);
+
+function reportInteger(value: number, minimum = 0): number {
+  if (!Number.isSafeInteger(value) || value < minimum) throw new Error('Invalid diagnostic count or coordinate.');
+  return value;
+}
+
+function diagnosticReport({ stage, report, lines }: ReportSnapshot) {
+  const countsByCode: Record<string, number> = {};
+  for (const code of Object.keys(report.countsByCode)) {
+    if (!issueCodes.has(code)) throw new Error('Unsupported diagnostic code.');
+    countsByCode[code] = reportInteger(report.countsByCode[code]!);
+  }
+  const issueCount = reportInteger(report.issueCount);
+  if (Object.values(countsByCode).reduce((a, b) => a + b, 0) !== issueCount) {
+    throw new Error('Inconsistent diagnostic counts.');
+  }
+  const issues = report.issues.slice(0, REPORT_DETAIL_LIMIT).map((issue, index) => {
+    if (!issueCodes.has(issue.code) || (issue.severity !== 'error' && issue.severity !== 'warning')) {
+      throw new Error('Unsupported diagnostic entry.');
+    }
+    const line = lines[index];
+    return {
+      code: issue.code,
+      severity: issue.severity,
+      ...(issue.row !== undefined ? { row: reportInteger(issue.row, 1) } : {}),
+      ...(line !== undefined ? { line: reportInteger(line, 1) } : {}),
+      ...(issue.column !== undefined ? { column: reportInteger(issue.column, 1) } : {}),
+    };
+  });
+  if (issues.length > issueCount) throw new Error('Inconsistent diagnostic details.');
+  return {
+    version: 1,
+    stage,
+    rowCount: reportInteger(report.rowCount),
+    columnCount: reportInteger(report.columnCount),
+    issueCount,
+    countsByCode,
+    truncated: issues.length < issueCount,
+    issues,
+  };
+}
+
 export type Processor = (job: Job, signal: AbortSignal) => Promise<Result>;
 
 function el<T extends HTMLElement>(doc: Document, id: string): T {
@@ -90,11 +143,18 @@ export function mount(
   const caption = el<HTMLTableCaptionElement>(doc, 'issues-caption');
   const downloadWrap = el<HTMLParagraphElement>(doc, 'download-wrap');
   const download = el<HTMLAnchorElement>(doc, 'download');
+  const reportWrap = el<HTMLElement>(doc, 'report-wrap');
+  const reportButton = el<HTMLButtonElement>(doc, 'report-download');
+  const reportLink = el<HTMLAnchorElement>(doc, 'report-link');
+  const reportStage = el<HTMLParagraphElement>(doc, 'report-stage');
+  const reportStatus = el<HTMLParagraphElement>(doc, 'report-status');
   const escapeBox = el<HTMLInputElement>(doc, 'escape-formulas');
   const trimBox = el<HTMLInputElement>(doc, 'trim');
   const dropBox = el<HTMLInputElement>(doc, 'drop-blank-rows');
   const tbody = table.tBodies[0] as HTMLTableSectionElement;
   let lastUrl: string | undefined;
+  let reportUrl: string | undefined;
+  let reportSnapshot: ReportSnapshot | undefined;
   let generation = 0;
   let active: AbortController | undefined;
 
@@ -116,11 +176,54 @@ export function mount(
     }
   }
 
+  function clearReportUrl(): void {
+    reportLink.removeAttribute('href');
+    if (reportUrl !== undefined) {
+      revokeObjectUrl(reportUrl);
+      reportUrl = undefined;
+    }
+  }
+
+  function clearReport(): void {
+    clearReportUrl();
+    reportSnapshot = undefined;
+    reportWrap.hidden = true;
+    reportStage.textContent = '';
+    reportStatus.textContent = '';
+  }
+
+  function showReport(result: Result, stage: ReportStage): void {
+    // Keep only bounded diagnostics and coordinate metadata for the explicit action.
+    reportSnapshot = { stage, report: result.report, lines: result.lines };
+    reportStage.textContent = stage === 'input'
+      ? 'Report: original input.'
+      : stage === 'proposed'
+        ? 'Report: proposed output (row and line coordinates refer to the proposed copy).'
+        : 'Report: cleaned output (row and line coordinates refer to the cleaned copy).';
+    reportWrap.hidden = false;
+  }
+
+  reportButton.addEventListener('click', () => {
+    if (!reportSnapshot) return;
+    clearReportUrl();
+    reportStatus.textContent = '';
+    try {
+      const json = JSON.stringify(diagnosticReport(reportSnapshot), null, 2) + '\n';
+      reportUrl = createObjectUrl(new Blob([json], { type: 'application/json;charset=utf-8' }));
+      reportLink.href = reportUrl;
+      reportLink.click();
+    } catch {
+      clearReportUrl();
+      reportStatus.textContent = 'Unable to download the diagnostic report for this result.';
+    }
+  });
+
   /** Drop pending work and anything shown for an earlier input. */
   function invalidate(): void {
     generation += 1;
     active?.abort();
     clearDownload();
+    clearReport();
     table.hidden = true;
     el(doc, 'details').hidden = true;
     tbody.replaceChildren();
@@ -184,6 +287,7 @@ export function mount(
     table.hidden = true;
     el(doc, 'details').hidden = true;
     clearDownload();
+    clearReport();
     el(doc, 'totals').textContent = '';
     status.className = 'error';
     status.textContent =
@@ -221,12 +325,14 @@ export function mount(
           report.issueCount === 0 ? 'No issues found.' : `${plural(report.issueCount, 'issue')} found.`
         }`;
         showIssues(result, 'Issues');
+        showReport(result, 'input');
         return;
       }
       const impact = `Issues before: ${result.before}. Issues after: ${report.issueCount}.`;
       if (mode === 'preview') {
         status.textContent = `Preview only. Blank rows removed: ${counts.blankRowsDropped}. Cells trimmed: ${counts.cellsTrimmed}. Formula cells escaped: ${counts.formulaCellsEscaped}. ${impact} Original unchanged.`;
         showIssues(result, 'Issues remaining after proposed changes');
+        showReport(result, 'proposed');
         return;
       }
       if (output === undefined) throw new InputError('No cleaned copy available.');
@@ -236,6 +342,7 @@ export function mount(
       const changes = Object.entries(counts).map(([name, n]) => `${name} ${n}`).join(', ');
       status.textContent = `Cleaned copy ready (${changes}). ${impact} Changed cells no longer hold their original values.`;
       showIssues(result, 'Issues left in the cleaned copy');
+      showReport(result, 'cleaned');
     } catch (error) {
       if (mine === generation) showError(error);
     }
