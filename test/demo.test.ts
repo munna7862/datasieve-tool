@@ -334,3 +334,153 @@ it('aborts superseded processing and ignores a late export even if cancellation 
   expect($('totals').textContent).toBe('cell whitespace 1');
   expect($('details').hidden).toBe(false);
 });
+
+describe('explicit diagnostic report download', () => {
+  beforeEach(() => load());
+
+  async function report(): Promise<unknown> {
+    $('report-download').click();
+    return JSON.parse(await blobs.at(-1)!.text());
+  }
+
+  it('exports a field allowlist and maps multiline input to its source line without exposing values or filename', async () => {
+    choose(new File(['id,note\n1,"private-cell\nsecond-line"\n2,=private-formula\n'], 'private-file.csv'));
+    await press('check');
+    expect($('report-wrap').hidden).toBe(false);
+    expect($('report-stage').textContent).toContain('original input');
+    expect(blobs).toHaveLength(0);
+    expect(await report()).toEqual({
+      version: 1, stage: 'input', rowCount: 2, columnCount: 2, issueCount: 1,
+      countsByCode: { formula_risk: 1 }, truncated: false,
+      issues: [{ code: 'formula_risk', severity: 'warning', row: 3, line: 4, column: 2 }],
+    });
+    expect(await blobs[0]!.text()).not.toContain('private');
+    expect(blobs[0]!.type).toBe('application/json;charset=utf-8');
+    expect($<HTMLAnchorElement>('report-link').download).toBe('datasieve-report.json');
+  });
+
+  it('reports proposed and cleaned coordinates, including a zero-issue outcome, without invalidating the CSV download', async () => {
+    paste('id,note\n,\n1,=private-cell\n');
+    $<HTMLInputElement>('drop-blank-rows').checked = true;
+    await press('preview');
+    expect($('report-stage').textContent).toContain('proposed output');
+    expect(blobs).toHaveLength(0);
+    expect(await report()).toMatchObject({
+      stage: 'proposed', rowCount: 1, issueCount: 1,
+      issues: [{ code: 'formula_risk', row: 2, line: 2, column: 2 }],
+    });
+    expect(await blobs[0]!.text()).not.toContain('private-cell');
+    expect($('download-wrap').hidden).toBe(true);
+
+    $<HTMLInputElement>('escape-formulas').checked = true;
+    await press('clean');
+    expect(revoked).toEqual(['blob:test/1']);
+    expect($('report-stage').textContent).toContain('cleaned output');
+    const csvHref = $('download').getAttribute('href');
+    expect(await report()).toEqual({
+      version: 1, stage: 'cleaned', rowCount: 1, columnCount: 2, issueCount: 0,
+      countsByCode: {}, truncated: false, issues: [],
+    });
+    expect($('download').getAttribute('href')).toBe(csvHref);
+    expect(await blobs[1]!.text()).toContain("'=private-cell");
+    expect(await blobs[2]!.text()).not.toContain('private-cell');
+    expect(await report()).toMatchObject({ stage: 'cleaned' });
+    expect(revoked).toEqual(['blob:test/1', 'blob:test/3']);
+    expect($('download').getAttribute('href')).toBe(csvHref);
+  });
+
+  it('retains exact totals with the first 1,000 details and explicitly reports truncation', async () => {
+    paste('value\n' + '=private\n'.repeat(1002));
+    await press('check');
+    const result = await report() as { issueCount: number; countsByCode: Record<string, number>; truncated: boolean; issues: unknown[] };
+    expect(result.issueCount).toBe(2003);
+    expect(result.countsByCode).toEqual({ formula_risk: 1002, duplicate_row: 1001 });
+    expect(result.truncated).toBe(true);
+    expect(result.issues).toHaveLength(1000);
+    expect(await blobs[0]!.text()).not.toContain('private');
+  });
+
+  it('includes file-level diagnostics without inventing row or column coordinates', async () => {
+    choose(new File([''], 'empty.csv'));
+    await press('check');
+    expect(await report()).toMatchObject({
+      rowCount: 0, columnCount: 0, issues: [{ code: 'empty_file', severity: 'error' }],
+    });
+    expect(await blobs[0]!.text()).not.toContain('empty.csv');
+    expect(JSON.parse(await blobs[0]!.text()).issues[0]).toEqual({ code: 'empty_file', severity: 'error' });
+  });
+
+  it('clears report URLs and availability on edits or an unsuccessful new operation', async () => {
+    expect($('report-wrap').hidden).toBe(true);
+    $('report-download').click();
+    expect(blobs).toHaveLength(0);
+    paste('a\n=1\n');
+    await press('check');
+    await report();
+    $<HTMLTextAreaElement>('text').dispatchEvent(new Event('input'));
+    expect(revoked).toEqual(['blob:test/1']);
+    expect($('report-link').hasAttribute('href')).toBe(false);
+    expect($('report-wrap').hidden).toBe(true);
+    $('report-download').click();
+    expect(blobs).toHaveLength(1);
+    await press('check');
+    await report();
+    paste('a\n"broken\n');
+    await press('check');
+    expect(revoked).toEqual(['blob:test/1', 'blob:test/2']);
+    expect($('report-wrap').hidden).toBe(true);
+  });
+
+  it('rejects an unknown diagnostic code instead of exporting arbitrary metadata', async () => {
+    load(async job => {
+      const result = processJob(job);
+      result.report.issues[0]!.code = 'private-future-code';
+      result.report.countsByCode = { 'private-future-code': 1 };
+      return result;
+    });
+    paste('a\n=1\n');
+    await press('check');
+    $('report-download').click();
+    expect(blobs).toHaveLength(0);
+    expect($('report-status').textContent).toContain('Unable to download');
+  });
+
+  it('omits messages and any future properties even if the worker includes arbitrary raw text', async () => {
+    load(async job => {
+      const result = processJob(job);
+      result.report.issues[0]!.message = 'arbitrary-private-message';
+      Object.assign(result.report, { filename: 'arbitrary-private-file' });
+      Object.assign(result.report.issues[0]!, { raw: 'arbitrary-private-cell' });
+      return result;
+    });
+    paste('a\n=1\n');
+    await press('check');
+    expect(await report()).toMatchObject({
+      issues: [{ code: 'formula_risk', severity: 'warning', row: 2, line: 2, column: 1 }],
+    });
+    expect(await blobs[0]!.text()).not.toContain('arbitrary-private');
+  });
+
+  it('keeps the latest report when older worker work resolves late', async () => {
+    let finish!: () => void;
+    let pendingSignal!: AbortSignal;
+    load(async (job, signal) => {
+      if (job.options) {
+        pendingSignal = signal;
+        await new Promise<void>(resolve => { finish = resolve; });
+      }
+      return processJob(job);
+    });
+    paste('a\n=1\n');
+    $<HTMLInputElement>('escape-formulas').checked = true;
+    await press('preview');
+    expect($('report-wrap').hidden).toBe(true);
+    await press('check');
+    expect(pendingSignal.aborted).toBe(true);
+    finish();
+    await flush();
+    await flush();
+    expect(blobs).toHaveLength(0);
+    expect(await report()).toMatchObject({ stage: 'input', issueCount: 1 });
+  });
+});

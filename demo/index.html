@@ -67,6 +67,13 @@
         <h2 id="results-heading">Results</h2>
         <p id="status" role="status" aria-live="polite">No file checked yet.</p>
         <p id="download-wrap" hidden><a id="download" download="cleaned.csv">Download the cleaned copy</a></p>
+        <div id="report-wrap" hidden>
+          <p id="report-stage"></p>
+          <p id="report-hint" class="hint">The JSON report omits file names and cell values, but includes counts and issue locations. Review before sharing.</p>
+          <button id="report-download" type="button" aria-describedby="report-stage report-hint">Download diagnostic report (JSON)</button>
+          <a id="report-link" download="datasieve-report.json" hidden>Diagnostic report</a>
+          <p id="report-status" role="status" aria-live="polite"></p>
+        </div>
         <p id="totals" aria-live="polite"></p>
         <div hidden id="details" class="scroll" role="region" aria-label="Issue details" tabindex="0">
         <table id="issues" hidden>
