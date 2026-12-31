@@ -33,3 +33,5 @@ jobs:
           node dist/cli.js check /tmp/smoke.csv; code=$?
           set -e
           test "$code" -eq 1
+      - name: Package tarball check
+        run: npm pack --dry-run

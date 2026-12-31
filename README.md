@@ -30,7 +30,22 @@ Rows and columns are 1-based and the header is row 1. The CLI and the demo also 
 
 ## Command line
 
-For setup, builds, and tests, use Node.js 22.13 or later in the 22.x line, or Node.js 24.x.
+Requires Node.js 22.13 or later in the 22.x line, or Node.js 24.x.
+
+Run directly via `npx` without cloning:
+
+```sh
+npx datasieve-tool check data.csv
+```
+
+Or install globally (exposes both `datasieve` and `datasieve-tool`):
+
+```sh
+npm install -g datasieve-tool
+datasieve check data.csv
+```
+
+Or run from a local checkout:
 
 ```sh
 npm ci
@@ -96,10 +111,14 @@ After any successful Check, Preview or Make cleaned copy, **Download diagnostic 
 
 ## Library
 
-DataSieve is not published to npm. After `npm run build`, run this example from an ES module in the repository root.
+Install `datasieve-tool` and import from the ES module entry point:
+
+```sh
+npm install datasieve-tool
+```
 
 ```ts
-import { parseCsv, writeCsv, analyze, isFormulaRisk, sanitize } from './dist/index.js';
+import { parseCsv, writeCsv, analyze, isFormulaRisk, sanitize } from 'datasieve-tool';
 
 const parsed = parseCsv(text, { delimiter: ',' });
 const report = analyze(parsed, { allowSignedNumbers: false });
