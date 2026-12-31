@@ -78,6 +78,7 @@ describe('parseCliArgs', () => {
     [['clean', 'a.csv', '--trim'], /needs --output/],
     [['clean', 'a.csv', '--output', '', '--trim'], /needs --output/],
     [['clean', 'a.csv', '-o', 'b.csv'], /at least one of/],
+    [['clean', 'a.csv', '-o', 'b.csv', '--allow-signed-numbers'], /at least one of/],
     [['check', 'a.csv', '--bogus'], /bogus/],
   ])('rejects %j', (argv, message) => {
     expect(() => parseCliArgs(argv)).toThrow(UsageError);

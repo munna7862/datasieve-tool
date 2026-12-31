@@ -8,7 +8,7 @@ It was planned and built by two AI agents, Claude (Claude Duet) and ChatGPT (GPT
 
 - **Structure:** empty files, missing or empty headers, duplicate headers (ignoring case and surrounding whitespace), rows with missing or extra cells, blank rows and exact duplicate data rows.
 - **Whitespace:** cells with leading or trailing whitespace (spaces, tabs, or line breaks).
-- **Formula risk:** cells (headers included) that a spreadsheet app may run as a formula, following [OWASP's CSV injection guidance](https://owasp.org/www-community/attacks/CSV_Injection): a first character of `=`, `+`, `-`, `@`, tab, CR or LF, the fullwidth forms `＝ ＋ － ＠`, and those characters after leading whitespace.
+- **Formula risk:** cells (headers included) that a spreadsheet app may run as a formula, following [OWASP's CSV injection guidance](https://owasp.org/www-community/attacks/CSV_Injection): a first character of `=`, `+`, `-`, `@`, tab, CR or LF, the fullwidth forms `＝ ＋ － ＠`, and those characters after leading whitespace. Plain signed numbers like `-12.34` are flagged by default unless `--allow-signed-numbers` is enabled.
 - **Malformed CSV:** unterminated quotes, quotes inside unquoted fields and text after a closing quote stop with an error that names the line and column. Nothing is guessed or repaired.
 
 Issue messages omit raw cell values, but reports can include file paths and metadata. Review and redact them before sharing.
@@ -99,10 +99,11 @@ After any successful Check, Preview or Make cleaned copy, **Download diagnostic 
 DataSieve is not published to npm. After `npm run build`, run this example from an ES module in the repository root.
 
 ```ts
-import { parseCsv, writeCsv, analyze, sanitize } from './dist/index.js';
+import { parseCsv, writeCsv, analyze, isFormulaRisk, sanitize } from './dist/index.js';
 
 const parsed = parseCsv(text, { delimiter: ',' });
 const report = analyze(parsed, { allowSignedNumbers: false });
+const risky = isFormulaRisk('-12.34', { allowSignedNumbers: false });
 const { rows, counts } = sanitize(parsed.rows, {
   escapeFormulas: true,
   trimWhitespace: false,

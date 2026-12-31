@@ -19,16 +19,15 @@ export type FormulaRiskOptions = {
 export type AnalyzeOptions = FormulaRiskOptions;
 
 const starter = /^[=+@＝＋－＠-]/u;
-// Strict ASCII signed decimal / scientific notation only: no operators, commas, spaces inside, or fullwidth signs.
-const plainSignedNumber = /^[+-](?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?$/;
+// Strict ASCII signed decimal / scientific notation with optional ASCII spaces only (linear time, no ReDoS).
+const plainSignedNumber = /^ *[+-](?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)? *$/;
 
 /** Conservative warning, not a guarantee about spreadsheet behavior. */
 export function isFormulaRisk(cell: string, options: FormulaRiskOptions = {}): boolean {
   if (/^[\t\r\n]/u.test(cell)) return true;
   if (!starter.test(cell.trimStart())) return false;
-  if (options.allowSignedNumbers && !/[\t\r\n]/u.test(cell)) {
-    const spaceTrimmed = cell.replace(/^ +| +$/g, '');
-    if (plainSignedNumber.test(spaceTrimmed)) return false;
+  if (options.allowSignedNumbers && plainSignedNumber.test(cell) && Number.isFinite(Number(cell))) {
+    return false;
   }
   return true;
 }

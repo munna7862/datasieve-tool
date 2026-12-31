@@ -54,15 +54,15 @@ export type Job = {
   text: string;
   delimiter: Delimiter;
   allowSignedNumbers?: boolean;
-  options?: SanitizeOptions;
+  options?: Omit<SanitizeOptions, 'allowSignedNumbers'>;
   preview: boolean;
 };
 
 // Send only bounded diagnostics and counts back, plus output on explicit export.
 export function processJob({ text, delimiter, allowSignedNumbers, options, preview }: Job) {
   const analyzeOptions: AnalyzeOptions = allowSignedNumbers ? { allowSignedNumbers: true } : {};
-  const sanitizeOptions = options
-    ? { ...options, ...(allowSignedNumbers ? { allowSignedNumbers: true } : {}) }
+  const sanitizeOptions: SanitizeOptions | undefined = options
+    ? { ...options, allowSignedNumbers: Boolean(allowSignedNumbers) }
     : undefined;
   const cleaned = sanitizeOptions && cleanWith(text, delimiter, sanitizeOptions, checkTextWithSamples);
   const { parsed, report, samples } = cleaned?.after ?? checkTextWithSamples(text, delimiter, analyzeOptions);

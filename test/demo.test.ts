@@ -929,5 +929,53 @@ describe('allow signed numbers in browser demo', () => {
     expect(revoked).toEqual(['blob:test/1']);
     expect($('download-wrap').hidden).toBe(true);
   });
+
+  it('still requires a cleaning transform, supports preview and helpers, and handles mid-flight toggles cleanly', async () => {
+    expect(checkText('a\n-12.34\n', ',', { allowSignedNumbers: true }).report.issueCount).toBe(0);
+    expect(
+      cleanText("a,b\n-12.34,-1+cmd|'/C calc'!A0\n", ',', {
+        escapeFormulas: true,
+        trimWhitespace: false,
+        dropBlankRows: false,
+        allowSignedNumbers: true,
+      }).text,
+    ).toBe("a,b\n-12.34,'-1+cmd|'/C calc'!A0\n");
+
+    paste("amount,expr\n-12.34,-1+cmd|'/C calc'!A0\n");
+    const box = $<HTMLInputElement>('allow-signed-numbers');
+    box.checked = true;
+    await press('preview');
+    expect($('status').className).toBe('error');
+    expect($('status').textContent).toBe('Choose at least one change for the cleaned copy.');
+
+    $<HTMLInputElement>('escape-formulas').checked = true;
+    await press('preview');
+    expect($('status').textContent).toContain('Formula cells escaped: 1. Issues before: 1. Issues after: 0.');
+    expect(Array.from(document.querySelectorAll('#impact-rows tr'), (r) => Array.from(r.children, (c) => c.textContent))).toEqual([
+      ['formula risk', '1', '0', '-1'],
+    ]);
+
+    // Mid-flight toggle via change event cancels pending result; silent mutation without event keeps snapshot.
+    const slow1 = deferredFile('slow1.csv', 'amount\n-12.34\n');
+    choose(slow1.file);
+    box.checked = true;
+    await press('check');
+    box.checked = false;
+    box.dispatchEvent(new Event('change'));
+    slow1.resolve();
+    await flush();
+    await flush();
+    expect($('status').textContent).toBe('');
+
+    const slow2 = deferredFile('slow2.csv', 'amount\n-12.34\n');
+    choose(slow2.file);
+    box.checked = true;
+    await press('check');
+    box.checked = false; // mutated without event: snapshot from start of run must win
+    slow2.resolve();
+    await flush();
+    await flush();
+    expect($('status').textContent).toBe('1 data row, 1 column. No issues found.');
+  });
 });
 
