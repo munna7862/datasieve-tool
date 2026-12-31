@@ -50,12 +50,6 @@ jobs:
       - name: Dry-run publish
         if: github.event_name == 'workflow_dispatch' && inputs.dry_run
         run: npm publish --dry-run --access public
-      - name: Publish package to npm
+      - name: Publish package to npm via Trusted Publishing (OIDC)
         if: github.event_name != 'workflow_dispatch' || !inputs.dry_run
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-        run: |
-          if [ -n "$NODE_AUTH_TOKEN" ]; then
-            printf '//registry.npmjs.org/:_authToken=%s\n' '${NODE_AUTH_TOKEN}' > ~/.npmrc
-          fi
-          npm publish --provenance --access public
+        run: npm publish --provenance --access public
