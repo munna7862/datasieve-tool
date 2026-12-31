@@ -30,6 +30,9 @@
       .warning { color: var(--warn); font-weight: 600; }
       a { color: var(--accent); }
       .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+      .drop-zone { border: 2px dashed var(--line); border-radius: 6px; padding: 0.75rem; margin-bottom: 0.5rem; }
+      .drop-zone.drop-active { border-color: var(--accent); outline: 2px solid var(--accent); outline-offset: 2px; }
+      #drop-status { margin: 0.35rem 0 0; }
     </style>
   </head>
   <body>
@@ -40,9 +43,13 @@
       <form id="check-form" novalidate>
         <fieldset>
           <legend>Your CSV</legend>
-          <label for="file">Choose a CSV file (UTF-8, up to 10 MiB)</label>
-          <input id="file" name="file" type="file" accept=".csv,.tsv,.txt,text/csv,text/plain" />
-          <p class="hint" id="paste-hint">Or paste CSV text below. Choosing a new file selects it until you switch to pasted text.</p>
+          <div id="drop-zone" class="drop-zone">
+            <label for="file">Choose or drop a CSV file (UTF-8, up to 10 MiB)</label>
+            <input id="file" name="file" type="file" accept=".csv,.tsv,.txt,text/csv,text/plain" />
+            <p id="drop-status" class="hint" aria-live="polite" hidden></p>
+            <button id="clear-file" type="button" hidden>Clear selected file</button>
+          </div>
+          <p class="hint" id="paste-hint">Or paste CSV text below. Choosing or dropping a new file selects it until you switch to pasted text.</p>
           <label for="text" class="visually-hidden">CSV text</label>
           <textarea id="text" name="text" aria-describedby="paste-hint" spellcheck="false"></textarea>
           <div id="source-wrap" hidden>

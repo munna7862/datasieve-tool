@@ -158,7 +158,10 @@ export function mount(
   process: Processor = async job => processJob(job),
 ): void {
   const form = el<HTMLFormElement>(doc, 'check-form');
+  const dropZone = el<HTMLElement>(doc, 'drop-zone');
   const fileInput = el<HTMLInputElement>(doc, 'file');
+  const dropStatus = el<HTMLParagraphElement>(doc, 'drop-status');
+  const clearFileButton = el<HTMLButtonElement>(doc, 'clear-file');
   const textArea = el<HTMLTextAreaElement>(doc, 'text');
   const source = el<HTMLSelectElement>(doc, 'source');
   const sourceWrap = el<HTMLElement>(doc, 'source-wrap');
@@ -183,6 +186,7 @@ export function mount(
   const trimBox = el<HTMLInputElement>(doc, 'trim');
   const dropBox = el<HTMLInputElement>(doc, 'drop-blank-rows');
   const tbody = table.tBodies[0] as HTMLTableSectionElement;
+  let droppedFile: File | undefined;
   let lastUrl: string | undefined;
   let reportUrl: string | undefined;
   let reportSnapshot: ReportSnapshot | undefined;
@@ -190,10 +194,22 @@ export function mount(
   let generation = 0;
   let active: AbortController | undefined;
 
+  function selectedFile(): File | undefined {
+    return droppedFile ?? fileInput.files?.[0];
+  }
+
+  function syncFileControls(): void {
+    const hasFile = Boolean(selectedFile());
+    sourceWrap.hidden = !hasFile;
+    clearFileButton.hidden = !hasFile;
+    dropStatus.hidden = !droppedFile;
+    dropStatus.textContent = droppedFile ? `Dropped file ready: ${droppedFile.name}` : '';
+  }
+
   function snapshot(): Snapshot {
     const value = delimiterSelect.value;
     return {
-      file: source.value === 'text' ? undefined : fileInput.files?.[0],
+      file: source.value === 'text' ? undefined : selectedFile(),
       text: textArea.value,
       delimiter: value === 'tab' ? '\t' : (value as Delimiter),
     };
@@ -409,7 +425,7 @@ export function mount(
     active = new AbortController();
     resultSource.textContent = snap.file ? 'Input: selected file.' : snap.text ? 'Input: pasted text.' : '';
     status.textContent = 'Working…';
-    if (!snap.file && !snap.text && source.value === 'text' && fileInput.files?.length) {
+    if (!snap.file && !snap.text && source.value === 'text' && selectedFile()) {
       showError(new InputError('Paste CSV text or switch to Selected file.'));
       return;
     }
@@ -466,11 +482,50 @@ export function mount(
   }
 
   function fileChanged(): void {
+    droppedFile = undefined;
     source.value = 'file';
-    sourceWrap.hidden = !fileInput.files?.length;
+    syncFileControls();
     invalidate();
   }
-  sourceWrap.hidden = !fileInput.files?.length;
+  function clearSelectedFile(): void {
+    droppedFile = undefined;
+    fileInput.value = '';
+    source.value = 'file';
+    syncFileControls();
+    invalidate();
+  }
+  function onDragOver(event: DragEvent): void {
+    event.preventDefault();
+    if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy';
+    dropZone.classList.add('drop-active');
+  }
+  function onDragLeave(event: DragEvent): void {
+    if (!dropZone.contains(event.relatedTarget as Node | null)) {
+      dropZone.classList.remove('drop-active');
+    }
+  }
+  function onDrop(event: DragEvent): void {
+    event.preventDefault();
+    dropZone.classList.remove('drop-active');
+    const files = event.dataTransfer?.files;
+    if (!files || files.length === 0) return;
+    if (files.length > 1) {
+      invalidate();
+      showError(new InputError('Drop one CSV file at a time.'));
+      return;
+    }
+    droppedFile = files[0];
+    fileInput.value = '';
+    source.value = 'file';
+    syncFileControls();
+    invalidate();
+  }
+  syncFileControls();
+  dropZone.addEventListener('dragenter', onDragOver);
+  dropZone.addEventListener('dragover', onDragOver);
+  dropZone.addEventListener('dragleave', onDragLeave);
+  dropZone.addEventListener('drop', onDrop);
+  clearFileButton.addEventListener('click', clearSelectedFile);
   fileInput.addEventListener('input', fileChanged);
   fileInput.addEventListener('change', fileChanged);
   for (const control of [source, textArea, delimiterSelect, escapeBox, trimBox, dropBox]) {

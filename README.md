@@ -66,12 +66,14 @@ datasieve clean <file.csv> --output <new.csv> [--escape-formulas] [--trim] [--dr
 
 ## Browser demo
 
+Use the hosted static page directly at **https://munna7862.github.io/datasieve-tool/** (runs completely in your browser; nothing is uploaded), or serve it locally:
+
 ```sh
 npm run build
 npx --yes serve demo   # or any static file server
 ```
 
-Open the page, choose a file or paste text, and press **Check**. Choosing a new file sets **Input to process** to **Selected file**. Switch to **Pasted text** to check, preview or clean the text instead without removing the file. Empty pasted text never falls back to a selected file. Switching clears earlier results and download links. Results identify the input used. The page reads the file with the browser's own file API, so it never leaves your computer. All cleaning options start unchecked. Choose **Preview changes** to see proposed change counts and remaining issues without a download. **Make cleaned copy** creates a separate download. The original stays untouched. Only the newest check, preview or export shows its result: changing the file, text, delimiter or an option clears what is shown and withdraws the previous download link.
+Open the page, choose or drag-and-drop a CSV file (or paste text), and press **Check**. Choosing or dropping a new file sets **Input to process** to **Selected file**. Switch to **Pasted text** to check, preview or clean the text instead without removing the file, or press **Clear selected file** to remove it. Empty pasted text never falls back to a selected file. Switching clears earlier results and download links. Results identify the input used. The page reads the file with the browser's own file API, so it never leaves your computer. All cleaning options start unchecked. Choose **Preview changes** to see proposed change counts and remaining issues without a download. **Make cleaned copy** creates a separate download. The original stays untouched. Only the newest check, preview or export shows its result: changing the file, text, delimiter or an option clears what is shown and withdraws the previous download link.
 
 After any successful Check, Preview or Make cleaned copy, **Download diagnostic report (JSON)** saves a separate local report, even when there are no issues. It includes schema version (`version: 1`), the stage (`input`, `proposed`, or `cleaned`), data-row and header-column counts, exact totals, truncation, and at most the first 1,000 issue entries (code, severity, and available row, source line and column). Preview and cleaned-report coordinates refer to their respective output, not to the original. The report excludes cell values, issue messages, filenames, paths and CSV text; it is not an anonymity guarantee: dimensions and issue locations can reveal information. Review it before sharing. No report file is created until requested, and downloading it does not alter the input or invalidate an available cleaned-copy download.
 

@@ -751,3 +751,84 @@ describe('category detail triage', () => {
     expect($('status').textContent).toContain('No issues found.');
   });
 });
+
+describe('drag-and-drop CSV upload', () => {
+  beforeEach(() => load());
+
+  function dragEvent(type: string, files?: File[], relatedTarget?: Node | null): Event {
+    const event = new Event(type, { bubbles: true, cancelable: true }) as Event & {
+      dataTransfer?: { files: File[]; dropEffect: string };
+      relatedTarget?: Node | null;
+    };
+    if (files !== undefined) {
+      event.dataTransfer = { files, dropEffect: '' };
+    }
+    if (relatedTarget !== undefined) {
+      event.relatedTarget = relatedTarget;
+    }
+    return event;
+  }
+
+  it('highlights the drop zone on dragover and clears only when leaving it', () => {
+    const zone = $('drop-zone');
+    const over = dragEvent('dragover', []);
+    zone.dispatchEvent(over);
+    expect(over.defaultPrevented).toBe(true);
+    expect(zone.classList.contains('drop-active')).toBe(true);
+
+    // Moving to a child node inside the drop zone keeps the highlight.
+    zone.dispatchEvent(dragEvent('dragleave', undefined, $('file')));
+    expect(zone.classList.contains('drop-active')).toBe(true);
+
+    // Leaving the drop zone removes the highlight.
+    zone.dispatchEvent(dragEvent('dragleave', undefined, $('text')));
+    expect(zone.classList.contains('drop-active')).toBe(false);
+  });
+
+  it('checks a dropped CSV file, supports switching to pasted text, and clears cleanly', async () => {
+    const zone = $('drop-zone');
+    const dropped = new File(['id,cmd\n1,=calc\n'], 'dropped-private.csv', { type: 'text/csv' });
+    const drop = dragEvent('drop', [dropped]);
+    zone.dispatchEvent(drop);
+    expect(drop.defaultPrevented).toBe(true);
+    expect($('drop-status').hidden).toBe(false);
+    expect($('drop-status').textContent).toContain('dropped-private.csv');
+    expect($('source-wrap').hidden).toBe(false);
+    expect($('clear-file').hidden).toBe(false);
+
+    await press('check');
+    expect($('result-source').textContent).toBe('Input: selected file.');
+    expect($('status').textContent).toBe('1 data row, 2 columns. 1 issue found.');
+    $('report-download').click();
+    expect(await blobs[0]!.text()).not.toContain('dropped-private.csv');
+
+    // Switching to empty pasted text never falls back to the dropped file.
+    const source = $<HTMLSelectElement>('source');
+    source.value = 'text';
+    source.dispatchEvent(new Event('change'));
+    await press('check');
+    expect($('status').textContent).toBe('Paste CSV text or switch to Selected file.');
+
+    // Clearing removes the dropped file and restores pasted-text-only state.
+    $('clear-file').click();
+    expect($('drop-status').hidden).toBe(true);
+    expect($('source-wrap').hidden).toBe(true);
+    expect($('clear-file').hidden).toBe(true);
+    paste('id\n1\n');
+    await press('check');
+    expect($('result-source').textContent).toBe('Input: pasted text.');
+    expect($('status').textContent).toBe('1 data row, 1 column. No issues found.');
+  });
+
+  it('rejects dropping multiple files and ignores empty drops', async () => {
+    const zone = $('drop-zone');
+    zone.dispatchEvent(dragEvent('drop', []));
+    expect($('source-wrap').hidden).toBe(true);
+
+    zone.dispatchEvent(dragEvent('drop', [new File(['a\n'], 'a.csv'), new File(['b\n'], 'b.csv')]));
+    expect($('status').className).toBe('error');
+    expect($('status').textContent).toBe('Drop one CSV file at a time.');
+    expect($('source-wrap').hidden).toBe(true);
+  });
+});
+
