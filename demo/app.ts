@@ -158,7 +158,10 @@ export function mount(
   process: Processor = async job => processJob(job),
 ): void {
   const form = el<HTMLFormElement>(doc, 'check-form');
+  const dropZone = el<HTMLElement>(doc, 'drop-zone');
   const fileInput = el<HTMLInputElement>(doc, 'file');
+  const dropStatus = el<HTMLParagraphElement>(doc, 'drop-status');
+  const clearFileButton = el<HTMLButtonElement>(doc, 'clear-file');
   const textArea = el<HTMLTextAreaElement>(doc, 'text');
   const source = el<HTMLSelectElement>(doc, 'source');
   const sourceWrap = el<HTMLElement>(doc, 'source-wrap');
@@ -183,6 +186,7 @@ export function mount(
   const trimBox = el<HTMLInputElement>(doc, 'trim');
   const dropBox = el<HTMLInputElement>(doc, 'drop-blank-rows');
   const tbody = table.tBodies[0] as HTMLTableSectionElement;
+  let droppedFile: File | undefined;
   let lastUrl: string | undefined;
   let reportUrl: string | undefined;
   let reportSnapshot: ReportSnapshot | undefined;
@@ -190,10 +194,25 @@ export function mount(
   let generation = 0;
   let active: AbortController | undefined;
 
+  function selectedFile(): File | undefined {
+    return droppedFile ?? fileInput.files?.[0];
+  }
+
+  function syncFileControls(): void {
+    const hasFile = Boolean(selectedFile());
+    sourceWrap.hidden = !hasFile;
+    clearFileButton.hidden = !hasFile;
+    dropStatus.textContent = droppedFile
+      ? droppedFile.name
+        ? `Dropped file ready: ${droppedFile.name}`
+        : 'Dropped file ready.'
+      : '';
+  }
+
   function snapshot(): Snapshot {
     const value = delimiterSelect.value;
     return {
-      file: source.value === 'text' ? undefined : fileInput.files?.[0],
+      file: source.value === 'text' ? undefined : selectedFile(),
       text: textArea.value,
       delimiter: value === 'tab' ? '\t' : (value as Delimiter),
     };
@@ -409,7 +428,7 @@ export function mount(
     active = new AbortController();
     resultSource.textContent = snap.file ? 'Input: selected file.' : snap.text ? 'Input: pasted text.' : '';
     status.textContent = 'Working…';
-    if (!snap.file && !snap.text && source.value === 'text' && fileInput.files?.length) {
+    if (!snap.file && !snap.text && source.value === 'text' && selectedFile()) {
       showError(new InputError('Paste CSV text or switch to Selected file.'));
       return;
     }
@@ -466,11 +485,85 @@ export function mount(
   }
 
   function fileChanged(): void {
+    droppedFile = undefined;
     source.value = 'file';
-    sourceWrap.hidden = !fileInput.files?.length;
+    syncFileControls();
     invalidate();
   }
-  sourceWrap.hidden = !fileInput.files?.length;
+  function clearSelectedFile(): void {
+    const refocus = doc.activeElement === clearFileButton;
+    droppedFile = undefined;
+    fileInput.value = '';
+    source.value = 'file';
+    syncFileControls();
+    invalidate();
+    if (refocus) fileInput.focus();
+  }
+  function hasFileDrag(event: DragEvent): boolean {
+    const types = event.dataTransfer?.types;
+    return Boolean(types && Array.from(types).includes('Files'));
+  }
+  function isDirectoryDrop(event: DragEvent): boolean {
+    const items = event.dataTransfer?.items;
+    if (!items) return false;
+    for (const item of Array.from(items)) {
+      const entry = (
+        item as DataTransferItem & { webkitGetAsEntry?: () => { isDirectory?: boolean } | null }
+      ).webkitGetAsEntry?.();
+      if (entry?.isDirectory) return true;
+    }
+    return false;
+  }
+  function onDragOver(event: DragEvent): void {
+    if (!hasFileDrag(event)) return;
+    event.preventDefault();
+    if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy';
+    dropZone.classList.add('drop-active');
+  }
+  function onDragLeave(event: DragEvent): void {
+    if (!dropZone.contains(event.relatedTarget as Node | null)) {
+      dropZone.classList.remove('drop-active');
+    }
+  }
+  function onDrop(event: DragEvent): void {
+    dropZone.classList.remove('drop-active');
+    if (!hasFileDrag(event)) return;
+    event.preventDefault();
+    if (isDirectoryDrop(event)) {
+      invalidate();
+      showError(new InputError('Drop a CSV file, not a folder.'));
+      return;
+    }
+    const files = event.dataTransfer?.files;
+    if (!files || files.length === 0) return;
+    if (files.length > 1) {
+      invalidate();
+      showError(new InputError('Drop one CSV file at a time.'));
+      return;
+    }
+    droppedFile = files[0];
+    fileInput.value = '';
+    source.value = 'file';
+    syncFileControls();
+    invalidate();
+  }
+  syncFileControls();
+  doc.body.addEventListener('dragover', (event) => {
+    if (!dropZone.contains(event.target as Node | null) && hasFileDrag(event)) {
+      event.preventDefault();
+      if (event.dataTransfer) event.dataTransfer.dropEffect = 'none';
+    }
+  });
+  doc.body.addEventListener('drop', (event) => {
+    if (!dropZone.contains(event.target as Node | null) && hasFileDrag(event)) {
+      event.preventDefault();
+    }
+  });
+  dropZone.addEventListener('dragenter', onDragOver);
+  dropZone.addEventListener('dragover', onDragOver);
+  dropZone.addEventListener('dragleave', onDragLeave);
+  dropZone.addEventListener('drop', onDrop);
+  clearFileButton.addEventListener('click', clearSelectedFile);
   fileInput.addEventListener('input', fileChanged);
   fileInput.addEventListener('change', fileChanged);
   for (const control of [source, textArea, delimiterSelect, escapeBox, trimBox, dropBox]) {
