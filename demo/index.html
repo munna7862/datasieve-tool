@@ -39,9 +39,17 @@
           <legend>Your CSV</legend>
           <label for="file">Choose a CSV file (UTF-8, up to 10 MiB)</label>
           <input id="file" name="file" type="file" accept=".csv,.tsv,.txt,text/csv,text/plain" />
-          <p class="hint" id="paste-hint">Or paste CSV text below. A chosen file is used first.</p>
+          <p class="hint" id="paste-hint">Or paste CSV text below. Choosing a new file selects it until you switch to pasted text.</p>
           <label for="text" class="visually-hidden">CSV text</label>
           <textarea id="text" name="text" aria-describedby="paste-hint" spellcheck="false"></textarea>
+          <div id="source-wrap" hidden>
+            <label for="source">Input to process</label>
+            <select id="source" autocomplete="off" aria-describedby="source-hint">
+              <option value="file">Selected file</option>
+              <option value="text">Pasted text</option>
+            </select>
+            <p class="hint" id="source-hint">Check, preview and cleaning use only this input. Switching keeps both inputs and clears previous results.</p>
+          </div>
           <label for="delimiter">Delimiter</label>
           <select id="delimiter" name="delimiter">
             <option value=",">Comma (,)</option>
@@ -65,6 +73,7 @@
 
       <section aria-labelledby="results-heading">
         <h2 id="results-heading">Results</h2>
+        <p id="result-source" aria-live="polite"></p>
         <p id="status" role="status" aria-live="polite">No file checked yet.</p>
         <p id="download-wrap" hidden><a id="download" download="cleaned.csv">Download the cleaned copy</a></p>
         <div id="report-wrap" hidden>

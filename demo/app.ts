@@ -137,6 +137,9 @@ export function mount(
   const form = el<HTMLFormElement>(doc, 'check-form');
   const fileInput = el<HTMLInputElement>(doc, 'file');
   const textArea = el<HTMLTextAreaElement>(doc, 'text');
+  const source = el<HTMLSelectElement>(doc, 'source');
+  const sourceWrap = el<HTMLElement>(doc, 'source-wrap');
+  const resultSource = el<HTMLElement>(doc, 'result-source');
   const delimiterSelect = el<HTMLSelectElement>(doc, 'delimiter');
   const status = el<HTMLParagraphElement>(doc, 'status');
   const table = el<HTMLTableElement>(doc, 'issues');
@@ -161,7 +164,7 @@ export function mount(
   function snapshot(): Snapshot {
     const value = delimiterSelect.value;
     return {
-      file: fileInput.files?.[0],
+      file: source.value === 'text' ? undefined : fileInput.files?.[0],
       text: textArea.value,
       delimiter: value === 'tab' ? '\t' : (value as Delimiter),
     };
@@ -227,6 +230,7 @@ export function mount(
     table.hidden = true;
     el(doc, 'details').hidden = true;
     tbody.replaceChildren();
+    resultSource.textContent = '';
     status.className = '';
     status.textContent = '';
     el(doc, 'totals').textContent = '';
@@ -306,7 +310,12 @@ export function mount(
     invalidate();
     const mine = generation;
     active = new AbortController();
+    resultSource.textContent = snap.file ? 'Input: selected file.' : snap.text ? 'Input: pasted text.' : '';
     status.textContent = 'Working…';
+    if (!snap.file && !snap.text && source.value === 'text' && fileInput.files?.length) {
+      showError(new InputError('Paste CSV text or switch to Selected file.'));
+      return;
+    }
     if (mode !== 'check' && !Object.values(options).some(Boolean)) {
       showError(new InputError('Choose at least one change for the cleaned copy.'));
       return;
@@ -348,7 +357,15 @@ export function mount(
     }
   }
 
-  for (const control of [fileInput, textArea, delimiterSelect, escapeBox, trimBox, dropBox]) {
+  function fileChanged(): void {
+    source.value = 'file';
+    sourceWrap.hidden = !fileInput.files?.length;
+    invalidate();
+  }
+  sourceWrap.hidden = !fileInput.files?.length;
+  fileInput.addEventListener('input', fileChanged);
+  fileInput.addEventListener('change', fileChanged);
+  for (const control of [source, textArea, delimiterSelect, escapeBox, trimBox, dropBox]) {
     control.addEventListener('input', invalidate);
     control.addEventListener('change', invalidate);
   }
