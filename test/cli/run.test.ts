@@ -180,6 +180,37 @@ describe('clean', () => {
     expect((await cli('clean', file('"x'), '-o', output, '--trim')).code).toBe(EXIT.ERROR);
     expect(existsSync(output)).toBe(false);
   });
+
+  it('supports --allow-signed-numbers in check and clean while still catching formula payloads', async () => {
+    const input = file("amount,expr\n-12.34,-1+cmd|'/C calc'!A0\n+5.5,ok\n");
+    const strictCheck = await cli('check', input, '-f', 'json');
+    expect(strictCheck.code).toBe(EXIT.ISSUES);
+    expect(JSON.parse(strictCheck.stdout)).toMatchObject({
+      allowSignedNumbers: false,
+      report: { countsByCode: { formula_risk: 3 } },
+    });
+
+    const relaxedCheck = await cli('check', input, '--allow-signed-numbers', '-f', 'json');
+    expect(relaxedCheck.code).toBe(EXIT.ISSUES);
+    expect(JSON.parse(relaxedCheck.stdout)).toMatchObject({
+      allowSignedNumbers: true,
+      report: { countsByCode: { formula_risk: 1 } },
+    });
+
+    const cleanOnlyNums = await cli('check', file('amount\n-12.34\n+5\n'), '--allow-signed-numbers');
+    expect(cleanOnlyNums.code).toBe(EXIT.OK);
+
+    const output = out();
+    const cleaned = await cli('clean', input, '-o', output, '--escape-formulas', '--allow-signed-numbers', '-f', 'json');
+    expect(cleaned.code).toBe(EXIT.OK);
+    expect(readFileSync(output, 'utf8')).toBe("amount,expr\n-12.34,'-1+cmd|'/C calc'!A0\n+5.5,ok\n");
+    expect(JSON.parse(cleaned.stdout)).toMatchObject({
+      allowSignedNumbers: true,
+      counts: { formulaCellsEscaped: 1 },
+      before: { issueCount: 1 },
+      after: { issueCount: 0 },
+    });
+  });
 });
 
 describe('unexpected errors', () => {

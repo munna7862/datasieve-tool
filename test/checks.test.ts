@@ -56,3 +56,43 @@ describe('browser category samples', () => {
     expect(analyzeWithSamples(parseCsv('id\n1')).samples).toEqual({});
   });
 });
+
+describe('allowSignedNumbers', () => {
+  it('exempts plain ASCII signed numeric literals while still flagging formulas, fullwidth signs, and leading controls', () => {
+    const csv = [
+      'val,note',
+      '-12.34,plain decimal',
+      '+5,plain positive',
+      '-.5,leading dot',
+      '-1.5e-3,scientific',
+      '+2E+10,scientific upper',
+      ' -42 ,spaced negative',
+      '-1+cmd|\'/C calc\'!A0,dde payload',
+      '-1+2,arithmetic formula',
+      '+SUM(A1:A2),function call',
+      '=12.34,equals number',
+      '@12.34,at number',
+      '－12.34,fullwidth minus',
+      '＋5,fullwidth plus',
+      '"\t-12.34",leading tab',
+      '"\n-12.34",leading newline',
+      '"\r-12.34",leading cr',
+      '"-12.34\n",trailing newline',
+      '-12.,trailing dot only',
+      '--,double sign',
+      '"-1,234.56",thousands comma',
+      '- 5,space after sign',
+    ].join('\n');
+    const parsed = parseCsv(csv);
+    const strict = analyze(parsed);
+    const relaxed = analyze(parsed, { allowSignedNumbers: true });
+    // Strict mode flags all 21 rows in column 1 as formula_risk (including the 6 plain signed numbers).
+    expect(strict.countsByCode.formula_risk).toBe(21);
+    // Relaxed mode exempts ONLY the 6 plain signed numbers (rows 2..7), leaving 15 formula_risk warnings.
+    expect(relaxed.countsByCode.formula_risk).toBe(15);
+    const flaggedRows = relaxed.issues.filter(i => i.code === 'formula_risk').map(i => i.row);
+    expect(flaggedRows).toEqual([8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22]);
+    // Spaced plain signed number still reports cell_whitespace even when exempted from formula_risk.
+    expect(relaxed.issues.some(i => i.code === 'cell_whitespace' && i.row === 7 && i.column === 1)).toBe(true);
+  });
+});

@@ -2,7 +2,7 @@ import { CsvParseError, parseCsv } from '../src/csv/parse.js';
 import type { ParsedCsv } from '../src/csv/parse.js';
 import { writeCsv } from '../src/csv/write.js';
 import { analyze, analyzeWithSamples, ISSUE_CODES, CATEGORY_SAMPLE_LIMIT } from '../src/checks/index.js';
-import type { Issue, IssueCode, Report } from '../src/checks/index.js';
+import type { AnalyzeOptions, Issue, IssueCode, Report } from '../src/checks/index.js';
 import { sanitize } from '../src/sanitize.js';
 import type { SanitizeCounts, SanitizeOptions } from '../src/sanitize.js';
 import { InputError, MAX_INPUT_BYTES, decodeUtf8 } from '../src/input.js';
@@ -19,14 +19,14 @@ export type CleanResult = {
 };
 
 /** Parse and analyze CSV text. Throws CsvParseError on malformed input. */
-export function checkText(text: string, delimiter: Delimiter): CheckResult {
+export function checkText(text: string, delimiter: Delimiter, options: AnalyzeOptions = {}): CheckResult {
   const parsed = parseCsv(text, { delimiter });
-  return { parsed, report: analyze(parsed) };
+  return { parsed, report: analyze(parsed, options) };
 }
 
-function checkTextWithSamples(text: string, delimiter: Delimiter) {
+function checkTextWithSamples(text: string, delimiter: Delimiter, options: AnalyzeOptions = {}) {
   const parsed = parseCsv(text, { delimiter });
-  return { parsed, ...analyzeWithSamples(parsed) };
+  return { parsed, ...analyzeWithSamples(parsed, options) };
 }
 
 /** Produce a cleaned copy, preserving delimiter, BOM and a uniform line ending (else LF). */
@@ -36,30 +36,36 @@ export function cleanText(text: string, delimiter: Delimiter, options: SanitizeO
 
 function cleanWith<T extends CheckResult>(
   text: string, delimiter: Delimiter, options: SanitizeOptions,
-  checkAfter: (text: string, delimiter: Delimiter) => T,
+  checkAfter: (text: string, delimiter: Delimiter, analyzeOptions?: AnalyzeOptions) => T,
 ): Omit<CleanResult, 'after'> & { after: T } {
+  const analyzeOptions: AnalyzeOptions = options.allowSignedNumbers ? { allowSignedNumbers: true } : {};
   let parsed: ParsedCsv | undefined = parseCsv(text, { delimiter });
   const inputLineEnding = parsed.lineEnding;
   const hadBom = parsed.hadBom;
-  const before = analyze(parsed);
+  const before = analyze(parsed, analyzeOptions);
   const { rows, counts } = sanitize(parsed.rows, options);
   parsed = undefined;
   const lineEnding: LineEnding = inputLineEnding === 'CRLF' ? 'CRLF' : 'LF';
   const out = writeCsv(rows, { delimiter, lineEnding, bom: hadBom });
-  return { text: out, counts, before, after: checkAfter(out, delimiter), inputLineEnding, lineEnding };
+  return { text: out, counts, before, after: checkAfter(out, delimiter, analyzeOptions), inputLineEnding, lineEnding };
 }
 
 export type Job = {
   text: string;
   delimiter: Delimiter;
+  allowSignedNumbers?: boolean;
   options?: SanitizeOptions;
   preview: boolean;
 };
 
 // Send only bounded diagnostics and counts back, plus output on explicit export.
-export function processJob({ text, delimiter, options, preview }: Job) {
-  const cleaned = options && cleanWith(text, delimiter, options, checkTextWithSamples);
-  const { parsed, report, samples } = cleaned?.after ?? checkTextWithSamples(text, delimiter);
+export function processJob({ text, delimiter, allowSignedNumbers, options, preview }: Job) {
+  const analyzeOptions: AnalyzeOptions = allowSignedNumbers ? { allowSignedNumbers: true } : {};
+  const sanitizeOptions = options
+    ? { ...options, ...(allowSignedNumbers ? { allowSignedNumbers: true } : {}) }
+    : undefined;
+  const cleaned = sanitizeOptions && cleanWith(text, delimiter, sanitizeOptions, checkTextWithSamples);
+  const { parsed, report, samples } = cleaned?.after ?? checkTextWithSamples(text, delimiter, analyzeOptions);
   const lineOf = (issue: Issue) => issue.row === undefined ? undefined : parsed.rowLines[issue.row - 1];
   const categoryDetails: Partial<Record<IssueCode, { issue: Issue; line: number | undefined }[]>> = {};
   for (const code of ISSUE_CODES) {
@@ -182,6 +188,7 @@ export function mount(
   const reportLink = el<HTMLAnchorElement>(doc, 'report-link');
   const reportStage = el<HTMLParagraphElement>(doc, 'report-stage');
   const reportStatus = el<HTMLParagraphElement>(doc, 'report-status');
+  const allowSignedBox = el<HTMLInputElement>(doc, 'allow-signed-numbers');
   const escapeBox = el<HTMLInputElement>(doc, 'escape-formulas');
   const trimBox = el<HTMLInputElement>(doc, 'trim');
   const dropBox = el<HTMLInputElement>(doc, 'drop-blank-rows');
@@ -418,6 +425,7 @@ export function mount(
 
   async function run(mode: 'check' | 'preview' | 'clean'): Promise<void> {
     const snap = snapshot();
+    const allowSignedNumbers = allowSignedBox.checked;
     const options = {
       escapeFormulas: escapeBox.checked,
       trimWhitespace: trimBox.checked,
@@ -441,6 +449,7 @@ export function mount(
       if (mine !== generation) return;
       const result = await process({
         text, delimiter: snap.delimiter, preview: mode === 'preview',
+        ...(allowSignedNumbers ? { allowSignedNumbers: true } : {}),
         ...(mode === 'check' ? {} : { options }),
       }, active.signal);
       if (mine !== generation) return;
@@ -566,7 +575,7 @@ export function mount(
   clearFileButton.addEventListener('click', clearSelectedFile);
   fileInput.addEventListener('input', fileChanged);
   fileInput.addEventListener('change', fileChanged);
-  for (const control of [source, textArea, delimiterSelect, escapeBox, trimBox, dropBox]) {
+  for (const control of [source, textArea, delimiterSelect, allowSignedBox, escapeBox, trimBox, dropBox]) {
     control.addEventListener('input', invalidate);
     control.addEventListener('change', invalidate);
   }

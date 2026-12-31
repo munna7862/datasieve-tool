@@ -25,3 +25,27 @@ it('escapes leading controls without trimming and preserves ragged records', () 
     rows: [['a','b'], ["'\ttext"], ["'\ntext","'＠x",'safe']], counts: { blankRowsDropped: 0, cellsTrimmed: 0, formulaCellsEscaped: 3 },
   });
 });
+it('skips escaping plain signed numbers when allowSignedNumbers is enabled while escaping formula payloads', () => {
+  const rows = [
+    ['amount', 'expr'],
+    ['-12.34', "-1+cmd|'/C calc'!A0"],
+    [' +5 ', '\t-9.5'],
+  ];
+  expect(
+    sanitize(rows, { escapeFormulas: true, trimWhitespace: true, dropBlankRows: false, allowSignedNumbers: true }),
+  ).toEqual({
+    rows: [
+      ['amount', 'expr'],
+      ['-12.34', "'-1+cmd|'/C calc'!A0"],
+      ['+5', '-9.5'],
+    ],
+    counts: { blankRowsDropped: 0, cellsTrimmed: 2, formulaCellsEscaped: 1 },
+  });
+  // Without trimming, leading tab before a number is still escaped.
+  expect(
+    sanitize([['x'], ['\t-9.5']], { escapeFormulas: true, trimWhitespace: false, dropBlankRows: false, allowSignedNumbers: true }),
+  ).toEqual({
+    rows: [['x'], ["'\t-9.5"]],
+    counts: { blankRowsDropped: 0, cellsTrimmed: 0, formulaCellsEscaped: 1 },
+  });
+});

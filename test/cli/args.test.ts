@@ -8,6 +8,10 @@ describe('parseCliArgs', () => {
       file: 'in.csv',
       delimiter: ',',
       format: 'text',
+      allowSignedNumbers: false,
+    });
+    expect(parseCliArgs(['check', 'in.csv', '--allow-signed-numbers'])).toMatchObject({
+      allowSignedNumbers: true,
     });
   });
 
@@ -41,13 +45,17 @@ describe('parseCliArgs', () => {
       output: 'out.csv',
       delimiter: ',',
       format: 'text',
+      allowSignedNumbers: false,
       escapeFormulas: true,
       trimWhitespace: false,
       dropBlankRows: true,
     });
-    expect(parseCliArgs(['clean', 'in.csv', '--output=out.csv', '--trim'])).toMatchObject({
+    expect(
+      parseCliArgs(['clean', 'in.csv', '--output=out.csv', '--trim', '--allow-signed-numbers']),
+    ).toMatchObject({
       trimWhitespace: true,
       escapeFormulas: false,
+      allowSignedNumbers: true,
     });
   });
 

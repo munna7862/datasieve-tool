@@ -48,8 +48,8 @@ describe('demo page markup', () => {
     expect(document.querySelectorAll('#issues th[scope="col"]')).toHaveLength(5);
   });
 
-  it('starts with every cleaning option unchecked', () => {
-    for (const id of ['escape-formulas', 'trim', 'drop-blank-rows']) {
+  it('starts with every cleaning and formula option unchecked', () => {
+    for (const id of ['allow-signed-numbers', 'escape-formulas', 'trim', 'drop-blank-rows']) {
       expect($<HTMLInputElement>(id).checked).toBe(false);
     }
   });
@@ -899,6 +899,35 @@ describe('drag-and-drop CSV upload', () => {
     expect($('status').className).toBe('error');
     expect($('status').textContent).toBe('Drop one CSV file at a time.');
     expect($('source-wrap').hidden).toBe(true);
+  });
+});
+
+describe('allow signed numbers in browser demo', () => {
+  beforeEach(() => load());
+
+  it('reduces false positives on plain numeric cells while still flagging and escaping formulas', async () => {
+    paste("amount,expr\n-12.34,-1+cmd|'/C calc'!A0\n+5.5,ok\n");
+    await press('check');
+    expect($('status').textContent).toBe('2 data rows, 2 columns. 3 issues found.');
+
+    const box = $<HTMLInputElement>('allow-signed-numbers');
+    box.checked = true;
+    box.dispatchEvent(new Event('change'));
+    expect($('status').textContent).toBe('');
+
+    await press('check');
+    expect($('status').textContent).toBe('2 data rows, 2 columns. 1 issue found.');
+
+    $<HTMLInputElement>('escape-formulas').checked = true;
+    await press('clean');
+    expect($('status').textContent).toContain('Formula cells escaped: 1. Issues before: 1. Issues after: 0.');
+    expect(await blobs[0]?.text()).toBe("amount,expr\n-12.34,'-1+cmd|'/C calc'!A0\n+5.5,ok\n");
+
+    // Toggling the option invalidates the cleaned download.
+    box.checked = false;
+    box.dispatchEvent(new Event('change'));
+    expect(revoked).toEqual(['blob:test/1']);
+    expect($('download-wrap').hidden).toBe(true);
   });
 });
 

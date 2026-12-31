@@ -74,7 +74,7 @@ async function load(file: string, delimiter: Delimiter): Promise<ParsedCsv> {
 
 async function runCheck(cmd: CheckCommand, out: Output): Promise<number> {
   const parsed = await load(cmd.file, cmd.delimiter);
-  const report = analyze(parsed);
+  const report = analyze(parsed, { allowSignedNumbers: cmd.allowSignedNumbers });
   if (cmd.format === 'json') {
     out.stdout(
       json({
@@ -82,6 +82,7 @@ async function runCheck(cmd: CheckCommand, out: Output): Promise<number> {
         delimiter: DELIMITER_NAME[cmd.delimiter],
         lineEnding: parsed.lineEnding,
         hadBom: parsed.hadBom,
+        allowSignedNumbers: cmd.allowSignedNumbers,
         report: withLines(report, parsed.rowLines),
       }),
     );
@@ -95,7 +96,8 @@ async function runClean(cmd: CleanCommand, out: Output): Promise<number> {
   let parsed: ParsedCsv | undefined = await load(cmd.file, cmd.delimiter);
   const inputLineEnding = parsed.lineEnding;
   const hadBom = parsed.hadBom;
-  const before = withLines(analyze(parsed), parsed.rowLines);
+  const checkOptions = { allowSignedNumbers: cmd.allowSignedNumbers };
+  const before = withLines(analyze(parsed, checkOptions), parsed.rowLines);
 
   const keepEnding = inputLineEnding === 'LF' || inputLineEnding === 'CRLF';
   const lineEnding: LineEnding = keepEnding ? (inputLineEnding as LineEnding) : 'LF';
@@ -110,13 +112,14 @@ async function runClean(cmd: CleanCommand, out: Output): Promise<number> {
     escapeFormulas: cmd.escapeFormulas,
     trimWhitespace: cmd.trimWhitespace,
     dropBlankRows: cmd.dropBlankRows,
+    allowSignedNumbers: cmd.allowSignedNumbers,
   });
   parsed = undefined;
 
   const text = writeCsv(rows, { delimiter: cmd.delimiter, lineEnding, bom: hadBom });
   await writeNewFile(cmd.output, text, cmd.file);
   const written = parseCsv(text, { delimiter: cmd.delimiter });
-  const after = analyze(written);
+  const after = analyze(written, checkOptions);
 
   if (cmd.format === 'json') {
     out.stdout(
@@ -128,6 +131,7 @@ async function runClean(cmd: CleanCommand, out: Output): Promise<number> {
         lineEnding,
         lineEndingNormalized: !keepEnding,
         bom: hadBom,
+        allowSignedNumbers: cmd.allowSignedNumbers,
         counts,
         before,
         after: withLines(after, written.rowLines),

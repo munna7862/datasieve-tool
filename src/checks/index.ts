@@ -12,25 +12,42 @@ export const ISSUE_CODES = [
 export type IssueCode = typeof ISSUE_CODES[number];
 export const CATEGORY_SAMPLE_LIMIT = 100;
 type CategorySamples = Partial<Record<IssueCode, Issue[]>>;
+export type FormulaRiskOptions = {
+  /** Allow plain ASCII signed numeric literals (e.g. -12.34, +5, -1.5e-3) without flagging formula_risk. Default false. */
+  allowSignedNumbers?: boolean;
+};
+export type AnalyzeOptions = FormulaRiskOptions;
+
 const starter = /^[=+@＝＋－＠-]/u;
+// Strict ASCII signed decimal / scientific notation only: no operators, commas, spaces inside, or fullwidth signs.
+const plainSignedNumber = /^[+-](?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?$/;
 
 /** Conservative warning, not a guarantee about spreadsheet behavior. */
-export function isFormulaRisk(cell: string): boolean {
-  return /^[\t\r\n]/u.test(cell) || starter.test(cell.trimStart());
+export function isFormulaRisk(cell: string, options: FormulaRiskOptions = {}): boolean {
+  if (/^[\t\r\n]/u.test(cell)) return true;
+  if (!starter.test(cell.trimStart())) return false;
+  if (options.allowSignedNumbers && !/[\t\r\n]/u.test(cell)) {
+    const spaceTrimmed = cell.replace(/^ +| +$/g, '');
+    if (plainSignedNumber.test(spaceTrimmed)) return false;
+  }
+  return true;
 }
 
-export function analyze(parsed: ParsedCsv): Report {
-  return collect(parsed);
+export function analyze(parsed: ParsedCsv, options: AnalyzeOptions = {}): Report {
+  return collect(parsed, undefined, options);
 }
 
 // Internal browser-facing helper: one traversal, fixed per-code sample caps.
 // Not re-exported by the public library entry point.
-export function analyzeWithSamples(parsed: ParsedCsv): { report: Report; samples: CategorySamples } {
+export function analyzeWithSamples(
+  parsed: ParsedCsv,
+  options: AnalyzeOptions = {},
+): { report: Report; samples: CategorySamples } {
   const samples: CategorySamples = {};
-  return { report: collect(parsed, samples), samples };
+  return { report: collect(parsed, samples, options), samples };
 }
 
-function collect(parsed: ParsedCsv, samples?: CategorySamples): Report {
+function collect(parsed: ParsedCsv, samples?: CategorySamples, options: AnalyzeOptions = {}): Report {
   const report: Report = { issues: [], rowCount: Math.max(0, parsed.rows.length - 1), columnCount: parsed.rows[0]?.length ?? 0, issueCount: 0, countsByCode: {}, truncated: false };
   function add(issue: Issue & { code: IssueCode }): void {
     report.issueCount++;
@@ -67,7 +84,7 @@ function collect(parsed: ParsedCsv, samples?: CategorySamples): Report {
         else headers.add(key);
       }
       if (trimmed !== cell) add({ code: 'cell_whitespace', severity: 'warning', row, column, message: 'Field has leading or trailing whitespace.' });
-      if (isFormulaRisk(cell)) add({ code: 'formula_risk', severity: 'warning', row, column, message: 'Field may be interpreted as a spreadsheet formula.' });
+      if (isFormulaRisk(cell, options)) add({ code: 'formula_risk', severity: 'warning', row, column, message: 'Field may be interpreted as a spreadsheet formula.' });
     }
   }
   return report;
