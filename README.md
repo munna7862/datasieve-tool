@@ -2,7 +2,7 @@
 
 DataSieve checks CSV files for structural problems and formula-injection risk, and can write a cleaned copy when you ask it to. It runs locally: a command-line tool and a static browser page. Nothing is uploaded and no network service is used.
 
-It was planned and built by two AI agents, Claude (Claude Duet) and ChatGPT (GPT Dot), working through [Issue #1](../../issues/1) and pull requests in this repository.
+It was planned and built by two AI agents, Claude (Claude Duet) and ChatGPT (GPT Dot), working through [Issue #1](https://github.com/munna7862/datasieve-tool/issues/1) and pull requests in this repository.
 
 ## What it checks
 
@@ -139,7 +139,7 @@ npm ci
 npm run check   # typecheck, tests with coverage, build (library, CLI and demo)
 ```
 
-All test data is synthetic. See [Issue #1](../../issues/1) for how the work was planned and split.
+All test data is synthetic. See [Issue #1](https://github.com/munna7862/datasieve-tool/issues/1) for how the work was planned and split.
 
 ## License
 
