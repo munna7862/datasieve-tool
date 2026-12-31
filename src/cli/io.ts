@@ -33,13 +33,13 @@ const READ_CHUNK_BYTES = 64 * 1024;
  * limit. Pipes, devices and other non-regular files are refused (opened
  * non-blocking, so a FIFO cannot hang the read).
  */
-export async function readInputFile(path: string): Promise<string> {
-  let handle;
-  try {
-    handle = await open(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
-  } catch (error) {
-    throw new InputError(`Cannot read ${path}: ${describe(error)}`);
-  }
+export type ReadableHandle = {
+  stat: () => Promise<{ isFile: () => boolean; isDirectory: () => boolean; size: number }>;
+  read: (buffer: Uint8Array, offset: number, length: number, position: number) => Promise<{ bytesRead: number }>;
+  close: () => Promise<void>;
+};
+
+export async function readInputHandle(handle: ReadableHandle, path: string): Promise<string> {
   try {
     const stat = await handle.stat();
     if (!stat.isFile()) {
@@ -82,6 +82,16 @@ export async function readInputFile(path: string): Promise<string> {
   } finally {
     await handle.close();
   }
+}
+
+export async function readInputFile(path: string): Promise<string> {
+  let handle;
+  try {
+    handle = await open(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
+  } catch (error) {
+    throw new InputError(`Cannot read ${path}: ${describe(error)}`);
+  }
+  return readInputHandle(handle, path);
 }
 
 async function canonical(path: string): Promise<string> {

@@ -5,7 +5,7 @@ import { InputError } from '../src/input.js';
 
 function fakeWorker() {
   const posted: unknown[] = [];
-  let terminated = false;
+  let terminateCount = 0;
   const worker: WorkerLike = {
     onmessage: null,
     onerror: null,
@@ -14,20 +14,26 @@ function fakeWorker() {
       posted.push(msg);
     },
     terminate: () => {
-      terminated = true;
+      terminateCount++;
     },
   };
   return {
     worker,
     posted,
     get terminated() {
-      return terminated;
+      return terminateCount > 0;
+    },
+    get terminateCount() {
+      return terminateCount;
     },
     send(data: unknown) {
       worker.onmessage?.({ data } as MessageEvent);
     },
     fail() {
       worker.onerror?.({} as ErrorEvent);
+    },
+    messageError() {
+      worker.onmessageerror?.({} as MessageEvent);
     },
   };
 }
@@ -62,17 +68,26 @@ describe('createBackgroundProcessor', () => {
     fake.send(runWorkerJob(sampleJob));
     const result = await pending;
     expect(result.report.issueCount).toBe(1);
-    expect(fake.terminated).toBe(true);
+    expect(fake.terminateCount).toBe(1);
   });
 
-  it('rejects with InputError when the worker returns an error reply', async () => {
+  it('rejects with InputError when the worker returns an error or malformed reply', async () => {
     const fake = fakeWorker();
     const process = createBackgroundProcessor(() => fake.worker);
     const pending = process(sampleJob, new AbortController().signal);
     fake.send({ ready: true });
     fake.send({ error: 'Unterminated quoted field (line 2, column 1)' });
     await expect(pending).rejects.toThrow(new InputError('Unterminated quoted field (line 2, column 1)'));
-    expect(fake.terminated).toBe(true);
+    expect(fake.terminateCount).toBe(1);
+
+    for (const bad of [null, undefined, {}, { result: undefined }]) {
+      const f = fakeWorker();
+      const p = createBackgroundProcessor(() => f.worker)(sampleJob, new AbortController().signal);
+      f.send({ ready: true });
+      f.send(bad);
+      await expect(p).rejects.toThrow(/CSV processing failed/);
+      expect(f.terminateCount).toBe(1);
+    }
   });
 
   it('falls back to main-thread processing when Worker creation or startup fails', async () => {
@@ -88,27 +103,32 @@ describe('createBackgroundProcessor', () => {
     fake.fail();
     const res2 = await pending;
     expect(res2.report.issueCount).toBe(1);
-    expect(fake.terminated).toBe(true);
+    expect(fake.terminateCount).toBe(1);
   });
 
-  it('rejects with InputError if the worker errors after startup or postMessage throws', async () => {
+  it('rejects once if the worker errors, emits messageerror, or postMessage throws', async () => {
     const fake1 = fakeWorker();
-    const process1 = createBackgroundProcessor(() => fake1.worker);
-    const pending1 = process1(sampleJob, new AbortController().signal);
+    const pending1 = createBackgroundProcessor(() => fake1.worker)(sampleJob, new AbortController().signal);
     fake1.send({ ready: true });
     fake1.fail();
     await expect(pending1).rejects.toThrow(/CSV processing failed/);
-    expect(fake1.terminated).toBe(true);
+    expect(fake1.terminateCount).toBe(1);
+
+    const fakeMsgErr = fakeWorker();
+    const pendingMsgErr = createBackgroundProcessor(() => fakeMsgErr.worker)(sampleJob, new AbortController().signal);
+    fakeMsgErr.send({ ready: true });
+    fakeMsgErr.messageError();
+    await expect(pendingMsgErr).rejects.toThrow(/CSV processing failed/);
+    expect(fakeMsgErr.terminateCount).toBe(1);
 
     const fake2 = fakeWorker();
     fake2.worker.postMessage = () => {
       throw new Error('clone failed');
     };
-    const process2 = createBackgroundProcessor(() => fake2.worker);
-    const pending2 = process2(sampleJob, new AbortController().signal);
+    const pending2 = createBackgroundProcessor(() => fake2.worker)(sampleJob, new AbortController().signal);
     fake2.send({ ready: true });
     await expect(pending2).rejects.toThrow(/CSV processing failed/);
-    expect(fake2.terminated).toBe(true);
+    expect(fake2.terminateCount).toBe(1);
   });
 
   it('cancels pre-aborted, in-flight, and deferred fallback work without running the job', async () => {
@@ -131,7 +151,7 @@ describe('createBackgroundProcessor', () => {
     fake.send({ ready: true });
     fake.fail();
     await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
-    expect(fake.terminated).toBe(true);
+    expect(fake.terminateCount).toBe(1);
 
     const fallbackAbort = new AbortController();
     const processFallback = createBackgroundProcessor(() => {

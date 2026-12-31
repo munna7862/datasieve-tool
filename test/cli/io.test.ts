@@ -3,7 +3,7 @@ import { chmodSync, mkdtempSync, readFileSync, writeFileSync, mkdirSync, truncat
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { InputError, MAX_INPUT_BYTES, decodeUtf8, readInputFile, writeNewFile } from '../../src/cli/io.js';
+import { InputError, MAX_INPUT_BYTES, decodeUtf8, readInputFile, readInputHandle, writeNewFile } from '../../src/cli/io.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'datasieve-io-'));
 
@@ -74,6 +74,24 @@ describe('readInputFile', () => {
         chmodSync(secret, 0o600);
       }
     }
+  });
+
+  it('refuses a file that grows past 10 MiB during read and closes the handle', async () => {
+    let closed = false;
+    const growing = {
+      stat: async () => ({ isFile: () => true, isDirectory: () => false, size: 100 }),
+      read: async (buf: Uint8Array) => {
+        buf.fill(0x61);
+        return { bytesRead: buf.byteLength };
+      },
+      close: async () => {
+        closed = true;
+      },
+    };
+    await expect(readInputHandle(growing, 'growing.csv')).rejects.toThrow(
+      `growing.csv exceeds the limit of ${MAX_INPUT_BYTES} bytes (10 MiB)`,
+    );
+    expect(closed).toBe(true);
   });
 });
 

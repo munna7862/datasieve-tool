@@ -4,14 +4,14 @@ import { writeCsv } from '../src/csv/write.js';
 import { analyze, analyzeWithSamples, ISSUE_CODES, CATEGORY_SAMPLE_LIMIT } from '../src/checks/index.js';
 import type { Issue, IssueCode, Report } from '../src/checks/index.js';
 import { sanitize } from '../src/sanitize.js';
-import type { SanitizeOptions } from '../src/sanitize.js';
+import type { SanitizeCounts, SanitizeOptions } from '../src/sanitize.js';
 import { InputError, MAX_INPUT_BYTES, decodeUtf8 } from '../src/input.js';
 import type { Delimiter, LineEnding } from '../src/types.js';
 
 export type CheckResult = { parsed: ParsedCsv; report: Report };
 export type CleanResult = {
   text: string;
-  counts: Record<string, number>;
+  counts: SanitizeCounts;
   before: Report;
   after: CheckResult;
   inputLineEnding: ParsedCsv['lineEnding'];
@@ -454,7 +454,7 @@ export function mount(
       download.href = lastUrl;
       downloadWrap.hidden = false;
       const cellChangedNote =
-        (counts.cellsTrimmed ?? 0) > 0 || (counts.formulaCellsEscaped ?? 0) > 0
+        counts.cellsTrimmed > 0 || counts.formulaCellsEscaped > 0
           ? ' Changed cells no longer hold their original values.'
           : '';
       status.textContent = `Cleaned copy ready. ${changeSummary} ${impact}${lineEndingNote}${cellChangedNote}`;

@@ -72,7 +72,7 @@ export function createBackgroundProcessor(
       let started = false;
       worker.onmessage = ({ data }) => {
         if (settled) return;
-        if (data?.ready) {
+        if (data && typeof data === 'object' && 'ready' in data && data.ready) {
           started = true;
           try {
             worker.postMessage(job);
@@ -81,16 +81,23 @@ export function createBackgroundProcessor(
           }
           return;
         }
-        settled = true;
-        stop();
-        if (data?.error) reject(new InputError(data.error));
-        else resolve(data.result);
+        if (data && typeof data === 'object' && typeof data.error === 'string' && data.error.length > 0) {
+          fail(new InputError(data.error));
+          return;
+        }
+        if (data && typeof data === 'object' && 'result' in data && data.result !== undefined) {
+          settled = true;
+          stop();
+          resolve(data.result);
+          return;
+        }
+        fail(new InputError('CSV processing failed. Try a smaller file or reload the page.'));
       };
       worker.onerror = worker.onmessageerror = () => {
         if (settled) return;
-        stop();
         if (!started && !signal.aborted) {
           settled = true;
+          stop();
           fallback();
           return;
         }
