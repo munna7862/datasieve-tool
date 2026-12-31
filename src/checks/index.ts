@@ -3,6 +3,15 @@ import type { ParsedCsv } from '../csv/parse.js';
 export type Issue = { code: string; severity: 'error' | 'warning'; row?: number; column?: number; message: string };
 export type Report = { issues: Issue[]; rowCount: number; columnCount: number; issueCount: number; countsByCode: Record<string, number>; truncated: boolean };
 const ISSUE_LIMIT = 1000;
+// Browser triage keeps a separate, smaller sample of each known code. The
+// existing global report remains unchanged for library and CLI callers.
+export const ISSUE_CODES = [
+  'empty_file', 'empty_header', 'duplicate_header', 'ragged_row',
+  'blank_row', 'duplicate_row', 'cell_whitespace', 'formula_risk',
+] as const;
+export type IssueCode = typeof ISSUE_CODES[number];
+export const CATEGORY_SAMPLE_LIMIT = 100;
+type CategorySamples = Partial<Record<IssueCode, Issue[]>>;
 const starter = /^[=+@＝＋－＠-]/u;
 
 /** Conservative warning, not a guarantee about spreadsheet behavior. */
@@ -11,12 +20,27 @@ export function isFormulaRisk(cell: string): boolean {
 }
 
 export function analyze(parsed: ParsedCsv): Report {
+  return collect(parsed);
+}
+
+// Internal browser-facing helper: one traversal, fixed per-code sample caps.
+// Not re-exported by the public library entry point.
+export function analyzeWithSamples(parsed: ParsedCsv): { report: Report; samples: CategorySamples } {
+  const samples: CategorySamples = {};
+  return { report: collect(parsed, samples), samples };
+}
+
+function collect(parsed: ParsedCsv, samples?: CategorySamples): Report {
   const report: Report = { issues: [], rowCount: Math.max(0, parsed.rows.length - 1), columnCount: parsed.rows[0]?.length ?? 0, issueCount: 0, countsByCode: {}, truncated: false };
-  function add(issue: Issue): void {
+  function add(issue: Issue & { code: IssueCode }): void {
     report.issueCount++;
     report.countsByCode[issue.code] = (report.countsByCode[issue.code] ?? 0) + 1;
     if (report.issues.length < ISSUE_LIMIT) report.issues.push(issue);
     else report.truncated = true;
+    if (samples) {
+      const sample = samples[issue.code] ??= [];
+      if (sample.length < CATEGORY_SAMPLE_LIMIT) sample.push(issue);
+    }
   }
   if (!parsed.rows.length) add({ code: 'empty_file', severity: 'error', message: 'No CSV records.' });
   const headers = new Set<string>();

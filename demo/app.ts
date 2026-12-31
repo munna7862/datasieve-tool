@@ -1,8 +1,8 @@
 import { CsvParseError, parseCsv } from '../src/csv/parse.js';
 import type { ParsedCsv } from '../src/csv/parse.js';
 import { writeCsv } from '../src/csv/write.js';
-import { analyze } from '../src/checks/index.js';
-import type { Report } from '../src/checks/index.js';
+import { analyze, analyzeWithSamples, ISSUE_CODES, CATEGORY_SAMPLE_LIMIT } from '../src/checks/index.js';
+import type { Issue, IssueCode, Report } from '../src/checks/index.js';
 import { sanitize } from '../src/sanitize.js';
 import type { SanitizeOptions } from '../src/sanitize.js';
 import { InputError, MAX_INPUT_BYTES, decodeUtf8 } from '../src/input.js';
@@ -23,14 +23,26 @@ export function checkText(text: string, delimiter: Delimiter): CheckResult {
   return { parsed, report: analyze(parsed) };
 }
 
+function checkTextWithSamples(text: string, delimiter: Delimiter) {
+  const parsed = parseCsv(text, { delimiter });
+  return { parsed, ...analyzeWithSamples(parsed) };
+}
+
 /** Produce a cleaned copy, preserving delimiter, BOM and a uniform line ending (else LF). */
 export function cleanText(text: string, delimiter: Delimiter, options: SanitizeOptions): CleanResult {
+  return cleanWith(text, delimiter, options, checkText);
+}
+
+function cleanWith<T extends CheckResult>(
+  text: string, delimiter: Delimiter, options: SanitizeOptions,
+  checkAfter: (text: string, delimiter: Delimiter) => T,
+): Omit<CleanResult, 'after'> & { after: T } {
   const parsed = parseCsv(text, { delimiter });
   const before = analyze(parsed);
   const { rows, counts } = sanitize(parsed.rows, options);
   const lineEnding: LineEnding = parsed.lineEnding === 'CRLF' ? 'CRLF' : 'LF';
   const out = writeCsv(rows, { delimiter, lineEnding, bom: parsed.hadBom });
-  return { text: out, counts, before, after: checkText(out, delimiter), lineEnding };
+  return { text: out, counts, before, after: checkAfter(out, delimiter), lineEnding };
 }
 
 export type Job = {
@@ -42,11 +54,18 @@ export type Job = {
 
 // Send only bounded diagnostics and counts back, plus output on explicit export.
 export function processJob({ text, delimiter, options, preview }: Job) {
-  const cleaned = options && cleanText(text, delimiter, options);
-  const { parsed, report } = cleaned?.after ?? checkText(text, delimiter);
+  const cleaned = options && cleanWith(text, delimiter, options, checkTextWithSamples);
+  const { parsed, report, samples } = cleaned?.after ?? checkTextWithSamples(text, delimiter);
+  const lineOf = (issue: Issue) => issue.row === undefined ? undefined : parsed.rowLines[issue.row - 1];
+  const categoryDetails: Partial<Record<IssueCode, { issue: Issue; line: number | undefined }[]>> = {};
+  for (const code of ISSUE_CODES) {
+    const sample = samples[code];
+    if (sample) categoryDetails[code] = sample.map(issue => ({ issue, line: lineOf(issue) }));
+  }
   return {
     report,
-    lines: report.issues.map(issue => issue.row === undefined ? undefined : parsed.rowLines[issue.row - 1]),
+    lines: report.issues.map(lineOf),
+    categoryDetails,
     counts: cleaned?.counts,
     before: cleaned?.before.issueCount,
     beforeCounts: cleaned?.before.countsByCode,
@@ -60,10 +79,6 @@ type ReportSnapshot = { stage: ReportStage; report: Report; lines: Result['lines
 
 // Keep this export schema intentionally separate from the worker result. Do not
 // export arbitrary messages, text, paths, titles or cleaned CSV output.
-const ISSUE_CODES = [
-  'empty_file', 'empty_header', 'duplicate_header', 'ragged_row',
-  'blank_row', 'duplicate_row', 'cell_whitespace', 'formula_risk',
-] as const;
 const REPORT_DETAIL_LIMIT = 1000;
 const issueCodes: ReadonlySet<string> = new Set(ISSUE_CODES);
 
@@ -147,6 +162,9 @@ export function mount(
   const impactPanel = el(doc, 'impact');
   const impactRows = el(doc, 'impact-rows');
   const caption = el<HTMLTableCaptionElement>(doc, 'issues-caption');
+  const filter = el<HTMLSelectElement>(doc, 'issue-filter');
+  const filterWrap = el(doc, 'filter-wrap');
+  el(doc, 'filter-note').textContent = `The overall view lists the first 1,000 issues. A category lists its first ${CATEGORY_SAMPLE_LIMIT} even if they occur later. JSON download is always the overall report.`;
   const downloadWrap = el<HTMLParagraphElement>(doc, 'download-wrap');
   const download = el<HTMLAnchorElement>(doc, 'download');
   const reportWrap = el<HTMLElement>(doc, 'report-wrap');
@@ -161,6 +179,7 @@ export function mount(
   let lastUrl: string | undefined;
   let reportUrl: string | undefined;
   let reportSnapshot: ReportSnapshot | undefined;
+  let issueView: (Pick<Result, 'report' | 'lines' | 'categoryDetails'> & { label: string }) | undefined;
   let generation = 0;
   let active: AbortController | undefined;
 
@@ -253,6 +272,17 @@ export function mount(
     impactPanel.hidden = !impactRows.childElementCount;
   }
 
+  function clearIssues(): void {
+    issueView = undefined;
+    filterWrap.hidden = true;
+    filter.replaceChildren();
+    table.hidden = true;
+    el(doc, 'details').hidden = true;
+    tbody.replaceChildren();
+    caption.textContent = '';
+    el(doc, 'totals').textContent = '';
+  }
+
   /** Drop pending work and anything shown for an earlier input. */
   function invalidate(): void {
     generation += 1;
@@ -260,13 +290,10 @@ export function mount(
     clearDownload();
     clearReport();
     clearImpact();
-    table.hidden = true;
-    el(doc, 'details').hidden = true;
-    tbody.replaceChildren();
+    clearIssues();
     resultSource.textContent = '';
     status.className = '';
     status.textContent = '';
-    el(doc, 'totals').textContent = '';
   }
 
   async function readInput(snap: Snapshot): Promise<string> {
@@ -287,12 +314,18 @@ export function mount(
     return decodeUtf8(new TextEncoder().encode(text), 'The pasted text');
   }
 
-  function showIssues(result: Result, label: string): void {
-    const { report, lines } = result;
+  function renderIssueDetails(): void {
+    if (!issueView) return;
+    const { report, lines, categoryDetails, label } = issueView;
+    const selected = ISSUE_CODES.find(code => code === filter.value && (report.countsByCode[code] ?? 0) > 0);
+    const entries = selected
+      ? (categoryDetails[selected] ?? [])
+      : report.issues.map((issue, index) => ({ issue, line: lines[index] }));
+    const total = selected ? report.countsByCode[selected] ?? 0 : report.issueCount;
+    const name = selected ? selected.replaceAll('_', ' ') + ' issue' : 'issue';
     const rows = doc.createDocumentFragment();
-    for (const [index, issue] of report.issues.entries()) {
+    for (const { issue, line } of entries) {
       const tr = doc.createElement('tr');
-      const line = lines[index];
       const cells = [
         issue.row === undefined ? '—' : line === undefined ? String(issue.row) : `${issue.row} (line ${line})`,
         issue.column === undefined ? '—' : String(issue.column),
@@ -309,24 +342,45 @@ export function mount(
       rows.append(tr);
     }
     tbody.replaceChildren(rows);
-    caption.textContent = report.truncated
-      ? `${label}: first ${report.issues.length} of ${report.issueCount} issues`
-      : `${label}: ${plural(report.issueCount, 'issue')}`;
-    table.hidden = report.issues.length === 0;
+    caption.textContent = entries.length < total
+      ? `${label}: first ${entries.length} of ${plural(total, name)}`
+      : `${label}: ${plural(total, name)}`;
+    table.hidden = entries.length === 0;
     el(doc, 'details').hidden = table.hidden;
+  }
+
+  function showIssues(result: Result, label: string): void {
+    const { report, lines, categoryDetails } = result;
+    issueView = { report, lines, categoryDetails, label };
+    const all = doc.createElement('option');
+    all.value = 'all';
+    all.textContent = 'All issues (up to 1,000)';
+    filter.replaceChildren(all);
+    for (const code of ISSUE_CODES) {
+      const count = report.countsByCode[code] ?? 0;
+      if (!count) continue;
+      const option = doc.createElement('option');
+      option.value = code;
+      option.textContent = `${code.replaceAll('_', ' ')} (${count})`;
+      filter.append(option);
+    }
+    filter.value = 'all';
+    filterWrap.hidden = report.issueCount === 0;
     const totals = Object.entries(report.countsByCode)
       .filter(([, count]) => count > 0)
       .map(([code, count]) => code.replaceAll('_', ' ') + ' ' + count);
     el(doc, 'totals').textContent = totals.join(' · ');
+    renderIssueDetails();
   }
 
+  // Filtering changes only the bounded in-memory view of the current result.
+  filter.addEventListener('change', renderIssueDetails);
+
   function showError(error: unknown): void {
-    table.hidden = true;
-    el(doc, 'details').hidden = true;
+    clearIssues();
     clearDownload();
     clearReport();
     clearImpact();
-    el(doc, 'totals').textContent = '';
     status.className = 'error';
     status.textContent =
       error instanceof CsvParseError || error instanceof InputError

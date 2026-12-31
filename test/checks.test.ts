@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { analyze } from '../src/checks/index.js';
+import { analyze, analyzeWithSamples, CATEGORY_SAMPLE_LIMIT } from '../src/checks/index.js';
 import { parseCsv } from '../src/csv/parse.js';
 
 describe('analyze', () => {
@@ -28,5 +28,31 @@ describe('analyze', () => {
     expect(r.issueCount).toBe(1001);
     expect(r.countsByCode.formula_risk).toBe(1001);
     expect(r.truncated).toBe(true);
+  });
+});
+
+describe('browser category samples', () => {
+  it('keeps global report ordering and exact counts while independently sampling late locations', () => {
+    const parsed = parseCsv('id,note\n' + Array.from({ length: 1001 }, (_, i) => ' private-' + i + ',ok\n').join('') + 'late-value');
+    const ordinary = analyze(parsed);
+    const { report, samples } = analyzeWithSamples(parsed);
+    expect(report).toEqual(ordinary);
+    expect(report.issues).toHaveLength(1000);
+    expect(report.issues.every(issue => issue.code === 'cell_whitespace')).toBe(true);
+    expect(report.countsByCode).toEqual({ cell_whitespace: 1001, ragged_row: 1 });
+    expect(samples.cell_whitespace).toHaveLength(CATEGORY_SAMPLE_LIMIT);
+    expect(samples.cell_whitespace?.map(issue => issue.row)).toEqual(Array.from({ length: 100 }, (_, i) => i + 2));
+    expect(samples.ragged_row).toEqual([{
+      code: 'ragged_row', severity: 'error', row: 1003, message: 'Field count differs from header.',
+    }]);
+    expect(JSON.stringify(samples)).not.toContain('private-');
+    expect(JSON.stringify(samples)).not.toContain('late-value');
+  });
+
+  it('keeps a coordinate-free empty-file issue and no unnecessary categories', () => {
+    expect(analyzeWithSamples(parseCsv('')).samples.empty_file).toEqual([{
+      code: 'empty_file', severity: 'error', message: 'No CSV records.',
+    }]);
+    expect(analyzeWithSamples(parseCsv('id\n1')).samples).toEqual({});
   });
 });

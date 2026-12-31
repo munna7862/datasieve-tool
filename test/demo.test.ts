@@ -608,3 +608,133 @@ describe('cleaning impact by category', () => {
     expect($('impact').hidden).toBe(true);
   });
 });
+
+describe('category detail triage', () => {
+  const lateIssue = (blank = false) =>
+    'id,note\n' + (blank ? ',\n' : '') + '1,"multiline\nvalue"\n' +
+    Array.from({ length: 1001 }, (_, i) => ' private-' + i + ',ok\n').join('') + 'late-value\n';
+  function selectIssue(value: string) {
+    $<HTMLSelectElement>('issue-filter').value = value;
+    $('issue-filter').dispatchEvent(new Event('change'));
+  }
+  const detailsRows = () => Array.from(document.querySelectorAll('#issues tbody tr'));
+
+  it('shows a late structural error after 1000 earlier warnings with stage-correct source line and bounded category details', async () => {
+    load();
+    paste(lateIssue());
+    await press('check');
+    expect($('filter-wrap').hidden).toBe(false);
+    expect($('issues-caption').textContent).toContain('first 1000 of 1002 issues');
+    expect(detailsRows()).toHaveLength(1000);
+    expect(detailsRows().every(row => row.textContent?.includes('cell_whitespace'))).toBe(true);
+    expect($('issue-filter').textContent).toContain('ragged row (1)');
+    expect($('issue-filter').textContent).toContain('cell whitespace (1001)');
+    selectIssue('ragged_row');
+    expect($('issues-caption').textContent).toBe('Issues: 1 ragged row issue');
+    expect(detailsRows()).toHaveLength(1);
+    expect(Array.from(detailsRows()[0]!.querySelectorAll('td')).map(cell => cell.textContent)).toEqual([
+      '1004 (line 1005)', '—', 'error', 'ragged_row', 'Field count differs from header.',
+    ]);
+    selectIssue('cell_whitespace');
+    expect($('issues-caption').textContent).toContain('first 100 of 1001 cell whitespace issues');
+    expect(detailsRows()).toHaveLength(100);
+    expect(detailsRows()[0]?.querySelector('td')?.textContent).toBe('3 (line 4)');
+    expect(detailsRows()[99]?.querySelector('td')?.textContent).toBe('102 (line 103)');
+    expect($('totals').textContent).toContain('ragged row 1');
+    expect($('totals').textContent).toContain('cell whitespace 1001');
+    selectIssue('all');
+    expect(detailsRows()).toHaveLength(1000);
+    expect($('issues-caption').textContent).toContain('first 1000 of 1002 issues');
+    expect(blobs).toHaveLength(0);
+  });
+
+  it('filters the proposed/cleaned stage with no rerun, download changes or alteration of the overall JSON report', async () => {
+    let processed = 0;
+    load(async job => { processed++; return processJob(job); });
+    paste(lateIssue(true));
+    $<HTMLInputElement>('drop-blank-rows').checked = true;
+    await press('preview');
+    expect(processed).toBe(1);
+    selectIssue('ragged_row');
+    expect(detailsRows()[0]?.querySelector('td')?.textContent).toBe('1004 (line 1005)');
+    expect($('issues-caption').textContent).toContain('proposed changes');
+    expect(processed).toBe(1);
+    expect(blobs).toHaveLength(0);
+
+    await press('clean');
+    expect(processed).toBe(2);
+    expect($<HTMLSelectElement>('issue-filter').value).toBe('all');
+    $('report-download').click();
+    expect(blobs).toHaveLength(2);
+    const csvHref = $('download').getAttribute('href');
+    const reportHref = $('report-link').getAttribute('href');
+    const report = JSON.parse(await blobs[1]!.text());
+    expect(report.stage).toBe('cleaned');
+    expect(report.countsByCode).toEqual({ cell_whitespace: 1001, ragged_row: 1 });
+    expect(report.issues).toHaveLength(1000);
+    expect(report.issues.every((issue: { code: string }) => issue.code === 'cell_whitespace')).toBe(true);
+    expect(await blobs[1]!.text()).not.toContain('private-');
+    expect(await blobs[1]!.text()).not.toContain('late-value');
+    selectIssue('ragged_row');
+    expect(detailsRows()[0]?.querySelector('td')?.textContent).toBe('1004 (line 1005)');
+    expect($('issues-caption').textContent).toContain('cleaned copy');
+    expect(processed).toBe(2);
+    expect($('download').getAttribute('href')).toBe(csvHref);
+    expect($('report-link').getAttribute('href')).toBe(reportHref);
+    expect(blobs).toHaveLength(2);
+    expect(revoked).toEqual([]);
+    $('report-download').click();
+    expect(JSON.parse(await blobs[2]!.text())).toEqual(report);
+  });
+
+  it('clears the category view on source, options, invalid input and zero issues', async () => {
+    load();
+    paste(lateIssue());
+    await press('check');
+    selectIssue('ragged_row');
+    $<HTMLInputElement>('trim').dispatchEvent(new Event('change'));
+    expect($('filter-wrap').hidden).toBe(true);
+    expect($<HTMLSelectElement>('issue-filter').options).toHaveLength(0);
+    expect(detailsRows()).toHaveLength(0);
+    await press('check');
+    expect($<HTMLSelectElement>('issue-filter').value).toBe('all');
+    const fileInput = $<HTMLInputElement>('file');
+    Object.defineProperty(fileInput, 'files', { value: [new File(['id\nvalid\n'], 'fixture.csv')], configurable: true });
+    fileInput.dispatchEvent(new Event('change'));
+    expect($('filter-wrap').hidden).toBe(true);
+    expect(detailsRows()).toHaveLength(0);
+    await press('check');
+    expect($('filter-wrap').hidden).toBe(true);
+    expect($('status').textContent).toContain('No issues found');
+    Object.defineProperty(fileInput, 'files', { value: [new File(['id\n"broken\n'], 'broken.csv')], configurable: true });
+    fileInput.dispatchEvent(new Event('change'));
+    await press('check');
+    expect($('filter-wrap').hidden).toBe(true);
+    expect($<HTMLSelectElement>('issue-filter').options).toHaveLength(0);
+    expect(detailsRows()).toHaveLength(0);
+  });
+
+  it('a cancelled older worker cannot repopulate a newer clean category view', async () => {
+    let finish!: () => void;
+    let signal!: AbortSignal;
+    load(async (job, currentSignal) => {
+      if (job.text.includes('late-value')) {
+        signal = currentSignal;
+        await new Promise<void>(resolve => { finish = resolve; });
+      }
+      return processJob(job);
+    });
+    paste(lateIssue());
+    await press('check');
+    expect($('filter-wrap').hidden).toBe(true);
+    paste('id\nclean\n');
+    await press('check');
+    expect(signal.aborted).toBe(true);
+    finish();
+    await flush();
+    await flush();
+    expect($('filter-wrap').hidden).toBe(true);
+    expect(detailsRows()).toHaveLength(0);
+    expect($('status').textContent).toContain('No issues found.');
+  });
+});
