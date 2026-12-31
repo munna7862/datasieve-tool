@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { analyze, analyzeWithSamples, CATEGORY_SAMPLE_LIMIT } from '../src/checks/index.js';
+import { analyze, analyzeWithSamples, CATEGORY_SAMPLE_LIMIT, isFormulaRisk } from '../src/checks/index.js';
 import { parseCsv } from '../src/csv/parse.js';
 
 describe('analyze', () => {
@@ -54,5 +54,74 @@ describe('browser category samples', () => {
       code: 'empty_file', severity: 'error', message: 'No CSV records.',
     }]);
     expect(analyzeWithSamples(parseCsv('id\n1')).samples).toEqual({});
+  });
+});
+
+describe('allowSignedNumbers', () => {
+  it('exempts plain ASCII signed numeric literals while still flagging formulas, fullwidth signs, and leading controls', () => {
+    const csv = [
+      'val,note',
+      '-12.34,plain decimal',
+      '+5,plain positive',
+      '-.5,leading dot',
+      '-1.5e-3,scientific',
+      '+2E+10,scientific upper',
+      ' -42 ,spaced negative',
+      '-1+cmd|\'/C calc\'!A0,dde payload',
+      '-1+2,arithmetic formula',
+      '+SUM(A1:A2),function call',
+      '=12.34,equals number',
+      '@12.34,at number',
+      '－12.34,fullwidth minus',
+      '＋5,fullwidth plus',
+      '"\t-12.34",leading tab',
+      '"\n-12.34",leading newline',
+      '"\r-12.34",leading cr',
+      '"-12.34\n",trailing newline',
+      '-12.,trailing dot only',
+      '--,double sign',
+      '"-1,234.56",thousands comma',
+      '- 5,space after sign',
+    ].join('\n');
+    const parsed = parseCsv(csv);
+    const strict = analyze(parsed);
+    const relaxed = analyze(parsed, { allowSignedNumbers: true });
+    // Strict mode flags all 21 rows in column 1 as formula_risk (including the 6 plain signed numbers).
+    expect(strict.countsByCode.formula_risk).toBe(21);
+    // Relaxed mode exempts ONLY the 6 plain signed numbers (rows 2..7), leaving 15 formula_risk warnings.
+    expect(relaxed.countsByCode.formula_risk).toBe(15);
+    const flaggedRows = relaxed.issues.filter(i => i.code === 'formula_risk').map(i => i.row);
+    expect(flaggedRows).toEqual([8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22]);
+    // Spaced plain signed number still reports cell_whitespace even when exempted from formula_risk.
+    expect(relaxed.issues.some(i => i.code === 'cell_whitespace' && i.row === 7 && i.column === 1)).toBe(true);
+  });
+
+  it('rejects Unicode whitespace, non-finite exponents, malformed exponents, and exempts signed numbers in headers consistently', () => {
+    for (const unsafe of [
+      '\u00A0-12.34',
+      '-12.34\u00A0',
+      '\uFEFF-12.34',
+      '\v-12.34',
+      '\f-12.34',
+      '\u2028-12.34',
+      '+1e309',
+      '-1e999999',
+      '-1e',
+      '-1e+',
+      '+.',
+      '+',
+      '-',
+    ]) {
+      expect(isFormulaRisk(unsafe, { allowSignedNumbers: true }), unsafe).toBe(true);
+    }
+    expect(isFormulaRisk('-1e-999', { allowSignedNumbers: true })).toBe(false);
+    expect(analyze(parseCsv('-1,+2\n1,2\n'), { allowSignedNumbers: true }).issueCount).toBe(0);
+  });
+
+  it('evaluates large space runs in linear time without ReDoS backtracking', () => {
+    const start = performance.now();
+    expect(isFormulaRisk('-' + ' '.repeat(100_000) + 'x', { allowSignedNumbers: true })).toBe(true);
+    expect(isFormulaRisk('-1' + ' '.repeat(100_000) + 'x', { allowSignedNumbers: true })).toBe(true);
+    expect(performance.now() - start).toBeLessThan(500);
   });
 });

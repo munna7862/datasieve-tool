@@ -8,6 +8,10 @@ describe('parseCliArgs', () => {
       file: 'in.csv',
       delimiter: ',',
       format: 'text',
+      allowSignedNumbers: false,
+    });
+    expect(parseCliArgs(['check', 'in.csv', '--allow-signed-numbers'])).toMatchObject({
+      allowSignedNumbers: true,
     });
   });
 
@@ -41,13 +45,17 @@ describe('parseCliArgs', () => {
       output: 'out.csv',
       delimiter: ',',
       format: 'text',
+      allowSignedNumbers: false,
       escapeFormulas: true,
       trimWhitespace: false,
       dropBlankRows: true,
     });
-    expect(parseCliArgs(['clean', 'in.csv', '--output=out.csv', '--trim'])).toMatchObject({
+    expect(
+      parseCliArgs(['clean', 'in.csv', '--output=out.csv', '--trim', '--allow-signed-numbers']),
+    ).toMatchObject({
       trimWhitespace: true,
       escapeFormulas: false,
+      allowSignedNumbers: true,
     });
   });
 
@@ -70,6 +78,7 @@ describe('parseCliArgs', () => {
     [['clean', 'a.csv', '--trim'], /needs --output/],
     [['clean', 'a.csv', '--output', '', '--trim'], /needs --output/],
     [['clean', 'a.csv', '-o', 'b.csv'], /at least one of/],
+    [['clean', 'a.csv', '-o', 'b.csv', '--allow-signed-numbers'], /at least one of/],
     [['check', 'a.csv', '--bogus'], /bogus/],
   ])('rejects %j', (argv, message) => {
     expect(() => parseCliArgs(argv)).toThrow(UsageError);

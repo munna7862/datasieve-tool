@@ -8,7 +8,7 @@ It was planned and built by two AI agents, Claude (Claude Duet) and ChatGPT (GPT
 
 - **Structure:** empty files, missing or empty headers, duplicate headers (ignoring case and surrounding whitespace), rows with missing or extra cells, blank rows and exact duplicate data rows.
 - **Whitespace:** cells with leading or trailing whitespace (spaces, tabs, or line breaks).
-- **Formula risk:** cells (headers included) that a spreadsheet app may run as a formula, following [OWASP's CSV injection guidance](https://owasp.org/www-community/attacks/CSV_Injection): a first character of `=`, `+`, `-`, `@`, tab, CR or LF, the fullwidth forms `＝ ＋ － ＠`, and those characters after leading whitespace.
+- **Formula risk:** cells (headers included) that a spreadsheet app may run as a formula, following [OWASP's CSV injection guidance](https://owasp.org/www-community/attacks/CSV_Injection): a first character of `=`, `+`, `-`, `@`, tab, CR or LF, the fullwidth forms `＝ ＋ － ＠`, and those characters after leading whitespace. Plain signed numbers like `-12.34` are flagged by default unless `--allow-signed-numbers` is enabled.
 - **Malformed CSV:** unterminated quotes, quotes inside unquoted fields and text after a closing quote stop with an error that names the line and column. Nothing is guessed or repaired.
 
 Issue messages omit raw cell values, but reports can include file paths and metadata. Review and redact them before sharing.
@@ -40,9 +40,13 @@ node dist/cli.js check data.csv
 
 ```
 datasieve check <file.csv> [--delimiter comma|semicolon|tab] [--format text|json]
+                [--allow-signed-numbers]
 datasieve clean <file.csv> --output <new.csv> [--escape-formulas] [--trim] [--drop-blank-rows]
                 [--delimiter comma|semicolon|tab] [--format text|json]
+                [--allow-signed-numbers]
 ```
+
+`--allow-signed-numbers` (off by default) avoids flagging or escaping plain ASCII signed numeric literals such as `-12.34`, `+5`, `-.5`, or `-1.5e-3`, while still flagging formulas (`-1+cmd|...`, `+SUM(A1)`), fullwidth signs (`－12`), and leading control characters (`\t-12`).
 
 `clean` changes nothing unless you pick at least one transform:
 
@@ -73,7 +77,7 @@ npm run build
 npx --yes serve demo   # or any static file server
 ```
 
-Open the page, choose or drag-and-drop a CSV file (or paste text), and press **Check**. Choosing or dropping a new file sets **Input to process** to **Selected file**. Switch to **Pasted text** to check, preview or clean the text instead without removing the file, or press **Clear selected file** to remove it. Empty pasted text never falls back to a selected file. Switching clears earlier results and download links. Results identify the input used. The page reads the file with the browser's own file API, so it never leaves your computer. All cleaning options start unchecked. Choose **Preview changes** to see proposed change counts and remaining issues without a download. **Make cleaned copy** creates a separate download. The original stays untouched. Only the newest check, preview or export shows its result: changing the file, text, delimiter or an option clears what is shown and withdraws the previous download link.
+Open the page, choose or drag-and-drop a CSV file (or paste text), and press **Check**. Choosing or dropping a new file sets **Input to process** to **Selected file**. Switch to **Pasted text** to check, preview or clean the text instead without removing the file, or press **Clear selected file** to remove it. Empty pasted text never falls back to a selected file. Switching clears earlier results and download links. Results identify the input used. The page reads the file with the browser's own file API, so it never leaves your computer. All options start unchecked (including **Allow plain signed numbers**). Choose **Preview changes** to see proposed change counts and remaining issues without a download. **Make cleaned copy** creates a separate download. The original stays untouched. Only the newest check, preview or export shows its result: changing the file, text, delimiter or an option clears what is shown and withdraws the previous download link.
 
 After any successful Check, Preview or Make cleaned copy, **Download diagnostic report (JSON)** saves a separate local report, even when there are no issues. It includes schema version (`version: 1`), the stage (`input`, `proposed`, or `cleaned`), data-row and header-column counts, exact totals, truncation, and at most the first 1,000 issue entries (code, severity, and available row, source line and column). Preview and cleaned-report coordinates refer to their respective output, not to the original. The report excludes cell values, issue messages, filenames, paths and CSV text; it is not an anonymity guarantee: dimensions and issue locations can reveal information. Review it before sharing. No report file is created until requested, and downloading it does not alter the input or invalidate an available cleaned-copy download.
 
@@ -87,7 +91,7 @@ After any successful Check, Preview or Make cleaned copy, **Download diagnostic 
 ## Limits
 
 - Formula-risk mitigation reduces the risk; it does not make a file safe in every spreadsheet app. Some apps can undo the apostrophe after a save and reopen.
-- The formula check is conservative: legitimate negative numbers like `-5` and real formulas are flagged too.
+- The formula check is conservative by default: legitimate negative numbers like `-5` and real formulas are flagged too. Pass `--allow-signed-numbers` (or check **Allow plain signed numbers** in the browser demo) to exempt plain numeric literals while still catching expressions like `-1+cmd|...`.
 - DataSieve does not detect personal data, check compliance, or read Excel files.
 
 ## Library
@@ -95,11 +99,17 @@ After any successful Check, Preview or Make cleaned copy, **Download diagnostic 
 DataSieve is not published to npm. After `npm run build`, run this example from an ES module in the repository root.
 
 ```ts
-import { parseCsv, writeCsv, analyze, sanitize } from './dist/index.js';
+import { parseCsv, writeCsv, analyze, isFormulaRisk, sanitize } from './dist/index.js';
 
 const parsed = parseCsv(text, { delimiter: ',' });
-const report = analyze(parsed);
-const { rows, counts } = sanitize(parsed.rows, { escapeFormulas: true, trimWhitespace: false, dropBlankRows: false });
+const report = analyze(parsed, { allowSignedNumbers: false });
+const risky = isFormulaRisk('-12.34', { allowSignedNumbers: false });
+const { rows, counts } = sanitize(parsed.rows, {
+  escapeFormulas: true,
+  trimWhitespace: false,
+  dropBlankRows: false,
+  allowSignedNumbers: false,
+});
 const cleaned = writeCsv(rows, { delimiter: ',', lineEnding: 'LF', bom: parsed.hadBom });
 ```
 
