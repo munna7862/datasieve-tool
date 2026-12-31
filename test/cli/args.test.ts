@@ -24,11 +24,12 @@ describe('parseCliArgs', () => {
     expect(parseCliArgs(['check', 'a.csv', '--delimiter', value])).toMatchObject({ delimiter: expected });
   });
 
-  it('parses json format and short flags', () => {
+  it('parses json format case-insensitively and short flags', () => {
     expect(parseCliArgs(['check', 'a.csv', '-f', 'json', '-d', 'tab'])).toMatchObject({
       format: 'json',
       delimiter: '\t',
     });
+    expect(parseCliArgs(['check', 'a.csv', '--format', 'JSON'])).toMatchObject({ format: 'json' });
   });
 
   it('parses clean with transforms', () => {

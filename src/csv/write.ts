@@ -59,5 +59,5 @@ export function writeCsv(rows: string[][], options: WriteOptions): string {
   if (trailingNewline && lines.length > 0) {
     out += eol;
   }
-  return (bom ? '﻿' : '') + out;
+  return (bom ? '\uFEFF' : '') + out;
 }

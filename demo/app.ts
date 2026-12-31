@@ -4,16 +4,17 @@ import { writeCsv } from '../src/csv/write.js';
 import { analyze, analyzeWithSamples, ISSUE_CODES, CATEGORY_SAMPLE_LIMIT } from '../src/checks/index.js';
 import type { Issue, IssueCode, Report } from '../src/checks/index.js';
 import { sanitize } from '../src/sanitize.js';
-import type { SanitizeOptions } from '../src/sanitize.js';
+import type { SanitizeCounts, SanitizeOptions } from '../src/sanitize.js';
 import { InputError, MAX_INPUT_BYTES, decodeUtf8 } from '../src/input.js';
 import type { Delimiter, LineEnding } from '../src/types.js';
 
 export type CheckResult = { parsed: ParsedCsv; report: Report };
 export type CleanResult = {
   text: string;
-  counts: Record<string, number>;
+  counts: SanitizeCounts;
   before: Report;
   after: CheckResult;
+  inputLineEnding: ParsedCsv['lineEnding'];
   lineEnding: LineEnding;
 };
 
@@ -37,12 +38,15 @@ function cleanWith<T extends CheckResult>(
   text: string, delimiter: Delimiter, options: SanitizeOptions,
   checkAfter: (text: string, delimiter: Delimiter) => T,
 ): Omit<CleanResult, 'after'> & { after: T } {
-  const parsed = parseCsv(text, { delimiter });
+  let parsed: ParsedCsv | undefined = parseCsv(text, { delimiter });
+  const inputLineEnding = parsed.lineEnding;
+  const hadBom = parsed.hadBom;
   const before = analyze(parsed);
   const { rows, counts } = sanitize(parsed.rows, options);
-  const lineEnding: LineEnding = parsed.lineEnding === 'CRLF' ? 'CRLF' : 'LF';
-  const out = writeCsv(rows, { delimiter, lineEnding, bom: parsed.hadBom });
-  return { text: out, counts, before, after: checkAfter(out, delimiter), lineEnding };
+  parsed = undefined;
+  const lineEnding: LineEnding = inputLineEnding === 'CRLF' ? 'CRLF' : 'LF';
+  const out = writeCsv(rows, { delimiter, lineEnding, bom: hadBom });
+  return { text: out, counts, before, after: checkAfter(out, delimiter), inputLineEnding, lineEnding };
 }
 
 export type Job = {
@@ -69,11 +73,14 @@ export function processJob({ text, delimiter, options, preview }: Job) {
     counts: cleaned?.counts,
     before: cleaned?.before.issueCount,
     beforeCounts: cleaned?.before.countsByCode,
+    inputLineEnding: cleaned?.inputLineEnding,
+    lineEnding: cleaned?.lineEnding,
     output: preview ? undefined : cleaned?.text,
   };
 }
 
-type Result = ReturnType<typeof processJob>;
+export type ProcessResult = ReturnType<typeof processJob>;
+type Result = ProcessResult;
 type ReportStage = 'input' | 'proposed' | 'cleaned';
 type ReportSnapshot = { stage: ReportStage; report: Report; lines: Result['lines'] };
 
@@ -366,9 +373,11 @@ export function mount(
     }
     filter.value = 'all';
     filterWrap.hidden = report.issueCount === 0;
-    const totals = Object.entries(report.countsByCode)
-      .filter(([, count]) => count > 0)
-      .map(([code, count]) => code.replaceAll('_', ' ') + ' ' + count);
+    const totals: string[] = [];
+    for (const code of ISSUE_CODES) {
+      const count = report.countsByCode[code] ?? 0;
+      if (count > 0) totals.push(`${code.replaceAll('_', ' ')} ${count}`);
+    }
     el(doc, 'totals').textContent = totals.join(' · ');
     renderIssueDetails();
   }
@@ -426,9 +435,16 @@ export function mount(
         return;
       }
       showImpact(result, mode === 'preview');
+      const changeSummary = `Blank rows removed: ${counts.blankRowsDropped}. Cells trimmed: ${counts.cellsTrimmed}. Formula cells escaped: ${counts.formulaCellsEscaped}.`;
       const impact = `Issues before: ${result.before}. Issues after: ${report.issueCount}.`;
+      const lineEndingNote =
+        result.inputLineEnding === 'mixed'
+          ? ' Line endings were mixed; output uses LF.'
+          : result.inputLineEnding === 'none'
+            ? ' Input had no line endings; output uses LF.'
+            : '';
       if (mode === 'preview') {
-        status.textContent = `Preview only. Blank rows removed: ${counts.blankRowsDropped}. Cells trimmed: ${counts.cellsTrimmed}. Formula cells escaped: ${counts.formulaCellsEscaped}. ${impact} Original unchanged.`;
+        status.textContent = `Preview only. ${changeSummary} ${impact}${lineEndingNote} Original unchanged.`;
         showIssues(result, 'Issues remaining after proposed changes');
         showReport(result, 'proposed');
         return;
@@ -437,8 +453,11 @@ export function mount(
       lastUrl = createObjectUrl(new Blob([output], { type: 'text/csv;charset=utf-8' }));
       download.href = lastUrl;
       downloadWrap.hidden = false;
-      const changes = Object.entries(counts).map(([name, n]) => `${name} ${n}`).join(', ');
-      status.textContent = `Cleaned copy ready (${changes}). ${impact} Changed cells no longer hold their original values.`;
+      const cellChangedNote =
+        counts.cellsTrimmed > 0 || counts.formulaCellsEscaped > 0
+          ? ' Changed cells no longer hold their original values.'
+          : '';
+      status.textContent = `Cleaned copy ready. ${changeSummary} ${impact}${lineEndingNote}${cellChangedNote}`;
       showIssues(result, 'Issues left in the cleaned copy');
       showReport(result, 'cleaned');
     } catch (error) {

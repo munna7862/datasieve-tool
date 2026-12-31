@@ -50,13 +50,13 @@ describe('parseCsv: structure', () => {
   });
 
   it('strips and reports a BOM', () => {
-    const parsed = parseCsv('﻿id\n1\n');
+    const parsed = parseCsv('\uFEFFid\n1\n');
     expect(parsed.hadBom).toBe(true);
     expect(parsed.rows).toEqual([['id'], ['1']]);
   });
 
   it('keeps a BOM-like character that is not at the start', () => {
-    expect(parseCsv('a,﻿b').rows).toEqual([['a', '﻿b']]);
+    expect(parseCsv('a,\uFEFFb').rows).toEqual([['a', '\uFEFFb']]);
   });
 
   it('keeps surrounding whitespace in fields', () => {

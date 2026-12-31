@@ -92,24 +92,28 @@ async function runCheck(cmd: CheckCommand, out: Output): Promise<number> {
 }
 
 async function runClean(cmd: CleanCommand, out: Output): Promise<number> {
-  const parsed = await load(cmd.file, cmd.delimiter);
-  const before = analyze(parsed);
+  let parsed: ParsedCsv | undefined = await load(cmd.file, cmd.delimiter);
+  const inputLineEnding = parsed.lineEnding;
+  const hadBom = parsed.hadBom;
+  const before = withLines(analyze(parsed), parsed.rowLines);
+
+  const keepEnding = inputLineEnding === 'LF' || inputLineEnding === 'CRLF';
+  const lineEnding: LineEnding = keepEnding ? (inputLineEnding as LineEnding) : 'LF';
+  const lineEndingNote =
+    inputLineEnding === 'mixed'
+      ? 'Line endings were mixed in the input; the output uses LF.'
+      : inputLineEnding === 'none'
+        ? 'The input had no line endings; the output uses LF.'
+        : undefined;
+
   const { rows, counts } = sanitize(parsed.rows, {
     escapeFormulas: cmd.escapeFormulas,
     trimWhitespace: cmd.trimWhitespace,
     dropBlankRows: cmd.dropBlankRows,
   });
+  parsed = undefined;
 
-  const keepEnding = parsed.lineEnding === 'LF' || parsed.lineEnding === 'CRLF';
-  const lineEnding: LineEnding = keepEnding ? (parsed.lineEnding as LineEnding) : 'LF';
-  const lineEndingNote =
-    parsed.lineEnding === 'mixed'
-      ? 'Line endings were mixed in the input; the output uses LF.'
-      : parsed.lineEnding === 'none'
-        ? 'The input had no line endings; the output uses LF.'
-        : undefined;
-
-  const text = writeCsv(rows, { delimiter: cmd.delimiter, lineEnding, bom: parsed.hadBom });
+  const text = writeCsv(rows, { delimiter: cmd.delimiter, lineEnding, bom: hadBom });
   await writeNewFile(cmd.output, text, cmd.file);
   const written = parseCsv(text, { delimiter: cmd.delimiter });
   const after = analyze(written);
@@ -120,30 +124,39 @@ async function runClean(cmd: CleanCommand, out: Output): Promise<number> {
         file: cmd.file,
         output: cmd.output,
         delimiter: DELIMITER_NAME[cmd.delimiter],
-        inputLineEnding: parsed.lineEnding,
+        inputLineEnding,
         lineEnding,
         lineEndingNormalized: !keepEnding,
-        bom: parsed.hadBom,
+        bom: hadBom,
         counts,
-        before: withLines(before, parsed.rowLines),
+        before,
         after: withLines(after, written.rowLines),
       }),
     );
   } else {
-    const changes = Object.entries(counts)
-      .map(([name, n]) => `${name} ${n}`)
-      .join(', ');
+    const changes = [
+      `blank rows removed ${counts.blankRowsDropped}`,
+      `cells trimmed ${counts.cellsTrimmed}`,
+      `formula cells escaped ${counts.formulaCellsEscaped}`,
+    ].join(', ');
+    const notes: string[] = [];
+    if (counts.cellsTrimmed > 0 || counts.formulaCellsEscaped > 0) {
+      notes.push('Transformed cells no longer hold their original values.');
+    }
+    if (cmd.escapeFormulas) {
+      notes.push('Formula-risk mitigation reduces, but does not remove, the risk in every spreadsheet app.');
+    }
     out.stdout(
       [
         `Wrote ${cmd.output} (${DELIMITER_NAME[cmd.delimiter]}-delimited, ${lineEnding} line endings${
-          parsed.hadBom ? ', BOM kept' : ''
+          hadBom ? ', BOM kept' : ''
         })`,
         `Changes: ${changes}`,
         ...(lineEndingNote ? [lineEndingNote] : []),
         summaryLine('Before', before),
         summaryLine('After', after),
         ...issueLines(after, written.rowLines),
-        'Transformed cells no longer hold their original values. Formula-risk mitigation reduces, but does not remove, the risk in every spreadsheet app.',
+        ...(notes.length > 0 ? [notes.join(' ')] : []),
       ].join('\n'),
     );
   }

@@ -54,7 +54,7 @@ function collect(parsed: ParsedCsv, samples?: CategorySamples): Report {
       else {
         const key = JSON.stringify(record);
         if (rows.has(key)) add({ code: 'duplicate_row', severity: 'warning', row, message: 'Data record exactly repeats an earlier record.' });
-        rows.add(key);
+        else rows.add(key);
       }
     }
     for (const [i, cell] of record.entries()) {

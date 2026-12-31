@@ -1,16 +1,16 @@
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, writeFileSync, mkdirSync, truncateSync } from 'node:fs';
+import { chmodSync, mkdtempSync, readFileSync, writeFileSync, mkdirSync, truncateSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { InputError, MAX_INPUT_BYTES, decodeUtf8, readInputFile, writeNewFile } from '../../src/cli/io.js';
+import { InputError, MAX_INPUT_BYTES, decodeUtf8, readInputFile, readInputHandle, writeNewFile } from '../../src/cli/io.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'datasieve-io-'));
 
 describe('decodeUtf8', () => {
   it('decodes UTF-8 and keeps a BOM', () => {
     const bytes = new Uint8Array([0xef, 0xbb, 0xbf, 0x61, 0xc3, 0xa9]);
-    expect(decodeUtf8(bytes, 'x')).toBe('﻿aé');
+    expect(decodeUtf8(bytes, 'x')).toBe('\uFEFFaé');
   });
 
   it('rejects invalid UTF-8 instead of replacing it', () => {
@@ -26,17 +26,20 @@ describe('decodeUtf8', () => {
 });
 
 describe('readInputFile', () => {
-  it('reads a file', async () => {
+  it('reads a file and an empty file', async () => {
     const path = join(dir, 'in.csv');
     writeFileSync(path, 'a,b\n');
     await expect(readInputFile(path)).resolves.toBe('a,b\n');
+    const empty = join(dir, 'empty.csv');
+    writeFileSync(empty, '');
+    await expect(readInputFile(empty)).resolves.toBe('');
   });
 
-  it('refuses a file over 10 MiB without reading past the limit', async () => {
+  it('refuses a file over 10 MiB with its actual size without reading past the limit', async () => {
     const path = join(dir, 'big.csv');
     writeFileSync(path, '');
     truncateSync(path, MAX_INPUT_BYTES + 5);
-    await expect(readInputFile(path)).rejects.toThrow(`${path} is ${MAX_INPUT_BYTES + 1} bytes; the limit is`);
+    await expect(readInputFile(path)).rejects.toThrow(`${path} is ${MAX_INPUT_BYTES + 5} bytes; the limit is`);
   });
 
   it('accepts a file of exactly 10 MiB', async () => {
@@ -56,11 +59,39 @@ describe('readInputFile', () => {
     await expect(readInputFile('/dev/null')).rejects.toThrow(/not a regular file/);
   });
 
-  it('explains a missing file and a directory', async () => {
+  it('explains a missing file, directory, and unreadable file', async () => {
     await expect(readInputFile(join(dir, 'nope.csv'))).rejects.toThrow(/file not found/);
     const sub = join(dir, 'folder');
     mkdirSync(sub);
     await expect(readInputFile(sub)).rejects.toThrow(/is a directory/);
+    if (process.platform !== 'win32' && process.getuid?.() !== 0) {
+      const secret = join(dir, 'unreadable.csv');
+      writeFileSync(secret, 'a\n');
+      chmodSync(secret, 0o000);
+      try {
+        await expect(readInputFile(secret)).rejects.toThrow(/permission denied/);
+      } finally {
+        chmodSync(secret, 0o600);
+      }
+    }
+  });
+
+  it('refuses a file that grows past 10 MiB during read and closes the handle', async () => {
+    let closed = false;
+    const growing = {
+      stat: async () => ({ isFile: () => true, isDirectory: () => false, size: 100 }),
+      read: async (buf: Uint8Array) => {
+        buf.fill(0x61);
+        return { bytesRead: buf.byteLength };
+      },
+      close: async () => {
+        closed = true;
+      },
+    };
+    await expect(readInputHandle(growing, 'growing.csv')).rejects.toThrow(
+      `growing.csv exceeds the limit of ${MAX_INPUT_BYTES} bytes (10 MiB)`,
+    );
+    expect(closed).toBe(true);
   });
 });
 

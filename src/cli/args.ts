@@ -62,7 +62,9 @@ function toDelimiter(value: string | undefined): Delimiter {
 }
 
 function toFormat(value: string | undefined): OutputFormat {
-  if (value === undefined || value === 'text' || value === 'json') return value ?? 'text';
+  if (value === undefined) return 'text';
+  const normalized = value.toLowerCase();
+  if (normalized === 'text' || normalized === 'json') return normalized;
   throw new UsageError(`Unsupported --format ${JSON.stringify(value)}; use text or json`);
 }
 
