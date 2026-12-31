@@ -1,25 +1,59 @@
 {
-  "name": "datasieve",
+  "name": "datasieve-tool",
   "version": "0.1.0",
   "description": "Check CSV files for structural problems and formula-injection risk, and export a safer copy. Local and offline.",
-  "private": true,
   "license": "MIT",
+  "author": "munna7862",
+  "homepage": "https://munna7862.github.io/datasieve-tool/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/munna7862/datasieve-tool.git"
+  },
+  "bugs": {
+    "url": "https://github.com/munna7862/datasieve-tool/issues"
+  },
+  "keywords": [
+    "csv",
+    "csv-injection",
+    "formula-injection",
+    "sanitizer",
+    "validator",
+    "cli",
+    "offline"
+  ],
   "type": "module",
   "engines": {
     "node": "^22.13.0 || ^24.0.0"
   },
   "bin": {
+    "datasieve-tool": "dist/cli.js",
     "datasieve": "dist/cli.js"
   },
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "build": "tsc -p tsconfig.build.json && npm run build:demo",
+    "clean:dist": "node -e \"import('node:fs').then((fs) => fs.rmSync('dist', { recursive: true, force: true }))\"",
+    "build": "npm run clean:dist && tsc -p tsconfig.build.json && npm run build:demo",
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",
     "check": "npm run typecheck && npm run test:coverage && npm run build",
-    "build:demo": "esbuild demo/main.ts --bundle --format=esm --target=es2022 --outfile=demo/dist/app.js"
+    "build:demo": "esbuild demo/main.ts --bundle --format=esm --target=es2022 --outfile=demo/dist/app.js",
+    "prepublishOnly": "npm run check"
   },
   "devDependencies": {
     "@types/node": "^22.20.8",
