@@ -92,16 +92,26 @@ describe('check', () => {
 
 describe('clean', () => {
   it('writes a new file and exits 0 when no issues remain', async () => {
-    const input = file('﻿id,cmd\r\n1, =calc \r\n\r\n2,ok\r\n');
+    const input = file('\uFEFFid,cmd\r\n1, =calc \r\n\r\n2,ok\r\n');
     const output = out();
     const result = await cli('clean', input, '-o', output, '--escape-formulas', '--trim', '--drop-blank-rows');
     expect(result.code).toBe(EXIT.OK);
-    expect(readFileSync(output, 'utf8')).toBe("﻿id,cmd\r\n1,'=calc\r\n2,ok\r\n");
+    expect(readFileSync(output, 'utf8')).toBe("\uFEFFid,cmd\r\n1,'=calc\r\n2,ok\r\n");
     expect(result.stdout).toContain('Wrote ');
     expect(result.stdout).toContain('comma-delimited, CRLF line endings, BOM kept');
-    expect(result.stdout).toContain('Changes: blankRowsDropped 1, cellsTrimmed 1, formulaCellsEscaped 1');
+    expect(result.stdout).toContain('Changes: blank rows removed 1, cells trimmed 1, formula cells escaped 1');
     expect(result.stdout).toMatch(/After: 2 data rows, 2 columns, 0 issues/);
+    expect(result.stdout).toContain('Transformed cells no longer hold their original values.');
     expect(result.stdout).toContain('Formula-risk mitigation reduces');
+  });
+
+  it('omits cell-value and formula disclaimers when only dropping blank rows', async () => {
+    const output = out();
+    const result = await cli('clean', file('id,name\n,\n1,Asha\n'), '-o', output, '--drop-blank-rows');
+    expect(result.code).toBe(EXIT.OK);
+    expect(result.stdout).toContain('Changes: blank rows removed 1, cells trimmed 0, formula cells escaped 0');
+    expect(result.stdout).not.toContain('Transformed cells no longer hold');
+    expect(result.stdout).not.toContain('Formula-risk mitigation');
   });
 
   it('exits 1 when issues remain and lists them', async () => {

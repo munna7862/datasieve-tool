@@ -22,17 +22,21 @@ function describe(error: unknown): string {
   }
 }
 
+const READ_CHUNK_BYTES = 64 * 1024;
+
 /**
  * Read a regular file as strict UTF-8 text within the size limit.
  *
- * Reads at most MAX_INPUT_BYTES + 1 bytes from one open handle, so a huge or
- * growing file never loads past the limit. Pipes, devices and other non-regular
- * files are refused (opened non-blocking, so a FIFO cannot hang the read).
+ * Fast-fails when stat.size already exceeds MAX_INPUT_BYTES, and otherwise
+ * reads in bounded chunks up to MAX_INPUT_BYTES + 1 bytes from one open handle
+ * so small files don't allocate 10 MiB and growing files never load past the
+ * limit. Pipes, devices and other non-regular files are refused (opened
+ * non-blocking, so a FIFO cannot hang the read).
  */
 export async function readInputFile(path: string): Promise<string> {
   let handle;
   try {
-    handle = await open(path, constants.O_RDONLY | constants.O_NONBLOCK);
+    handle = await open(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
   } catch (error) {
     throw new InputError(`Cannot read ${path}: ${describe(error)}`);
   }
@@ -41,14 +45,37 @@ export async function readInputFile(path: string): Promise<string> {
     if (!stat.isFile()) {
       throw new InputError(`Cannot read ${path}: ${stat.isDirectory() ? 'is a directory' : 'not a regular file'}`);
     }
-    const buffer = new Uint8Array(MAX_INPUT_BYTES + 1);
-    let length = 0;
-    while (length < buffer.byteLength) {
-      const { bytesRead } = await handle.read(buffer, length, buffer.byteLength - length, length);
-      if (bytesRead === 0) break;
-      length += bytesRead;
+    if (stat.size > MAX_INPUT_BYTES) {
+      throw new InputError(`${path} is ${stat.size} bytes; the limit is ${MAX_INPUT_BYTES} bytes (10 MiB)`);
     }
-    return decodeUtf8(buffer.subarray(0, length), path);
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    const chunkSize = Math.min(Math.max(stat.size + 1, 4096), READ_CHUNK_BYTES);
+    while (total <= MAX_INPUT_BYTES) {
+      const remaining = MAX_INPUT_BYTES + 1 - total;
+      const buf = new Uint8Array(Math.min(chunkSize, remaining));
+      const { bytesRead } = await handle.read(buf, 0, buf.byteLength, total);
+      if (bytesRead === 0) break;
+      chunks.push(bytesRead === buf.byteLength ? buf : buf.subarray(0, bytesRead));
+      total += bytesRead;
+    }
+    if (total > MAX_INPUT_BYTES) {
+      throw new InputError(`${path} exceeds the limit of ${MAX_INPUT_BYTES} bytes (10 MiB)`);
+    }
+    let bytes: Uint8Array;
+    if (chunks.length === 0) {
+      bytes = new Uint8Array(0);
+    } else if (chunks.length === 1) {
+      bytes = chunks[0]!;
+    } else {
+      bytes = new Uint8Array(total);
+      let offset = 0;
+      for (const chunk of chunks) {
+        bytes.set(chunk, offset);
+        offset += chunk.byteLength;
+      }
+    }
+    return decodeUtf8(bytes, path);
   } catch (error) {
     if (error instanceof InputError) throw error;
     throw new InputError(`Cannot read ${path}: ${describe(error)}`);

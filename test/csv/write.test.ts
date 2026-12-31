@@ -11,7 +11,7 @@ describe('writeCsv', () => {
   it('supports CRLF, BOM and no trailing newline', () => {
     expect(
       writeCsv([['a'], ['b']], { delimiter: ',', lineEnding: 'CRLF', bom: true, trailingNewline: false }),
-    ).toBe('﻿a\r\nb');
+    ).toBe('\uFEFFa\r\nb');
   });
 
   it('writes nothing for no records', () => {
@@ -67,7 +67,7 @@ describe('round trip', () => {
     t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
-  const alphabet = ['a', 'Z', '1', ' ', ',', ';', '\t', '"', '\n', '\r', '\r\n', '=', '-', 'é', '😀', '﻿'];
+  const alphabet = ['a', 'Z', '1', ' ', ',', ';', '\t', '"', '\n', '\r', '\r\n', '=', '-', 'é', '😀', '\uFEFF'];
 
   const cases: Array<[Delimiter, LineEnding, boolean, boolean]> = [
     [',', 'LF', false, true],

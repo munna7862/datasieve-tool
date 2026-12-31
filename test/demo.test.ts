@@ -116,11 +116,24 @@ describe('demo behavior', () => {
     $<HTMLInputElement>('trim').checked = true;
     await press('clean');
     expect($('status').textContent).toBe(
-      'Cleaned copy ready (blankRowsDropped 0, cellsTrimmed 1, formulaCellsEscaped 1). Issues before: 2. Issues after: 0. Changed cells no longer hold their original values.',
+      'Cleaned copy ready. Blank rows removed: 0. Cells trimmed: 1. Formula cells escaped: 1. Issues before: 2. Issues after: 0. Changed cells no longer hold their original values.',
     );
     expect($<HTMLParagraphElement>('download-wrap').hidden).toBe(false);
     expect($<HTMLAnchorElement>('download').getAttribute('href')).toBe('blob:test/1');
     expect(await blobs[0]?.text()).toBe("id,cmd\n1,'=calc\n");
+  });
+
+  it('omits changed-cell warning when only dropping blank rows and notes normalized line endings', async () => {
+    paste('id,name\r\n,\n1,Asha\n');
+    $<HTMLInputElement>('drop-blank-rows').checked = true;
+    await press('clean');
+    expect($('status').textContent).toBe(
+      'Cleaned copy ready. Blank rows removed: 1. Cells trimmed: 0. Formula cells escaped: 0. Issues before: 1. Issues after: 0. Line endings were mixed; output uses LF.',
+    );
+    expect($('status').textContent).not.toContain('Changed cells no longer hold');
+    paste('id,name');
+    await press('preview');
+    expect($('status').textContent).toContain('Input had no line endings; output uses LF.');
   });
 
   it('reads a chosen file before pasted text, and rejects invalid UTF-8', async () => {
@@ -272,8 +285,8 @@ describe('demo with slow file reads', () => {
 
 describe('demo helpers', () => {
   it('keeps CRLF and BOM when cleaning, and writes LF otherwise', () => {
-    const crlf = cleanText('﻿a\r\n=1\r\n', ',', { escapeFormulas: true, trimWhitespace: false, dropBlankRows: false });
-    expect(crlf.text).toBe("﻿a\r\n'=1\r\n");
+    const crlf = cleanText('\uFEFFa\r\n=1\r\n', ',', { escapeFormulas: true, trimWhitespace: false, dropBlankRows: false });
+    expect(crlf.text).toBe("\uFEFFa\r\n'=1\r\n");
     expect(crlf.lineEnding).toBe('CRLF');
     const mixed = cleanText('a\r\nb\n', ',', { escapeFormulas: false, trimWhitespace: true, dropBlankRows: false });
     expect(mixed.lineEnding).toBe('LF');
