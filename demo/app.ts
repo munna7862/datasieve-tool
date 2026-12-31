@@ -202,8 +202,11 @@ export function mount(
     const hasFile = Boolean(selectedFile());
     sourceWrap.hidden = !hasFile;
     clearFileButton.hidden = !hasFile;
-    dropStatus.hidden = !droppedFile;
-    dropStatus.textContent = droppedFile ? `Dropped file ready: ${droppedFile.name}` : '';
+    dropStatus.textContent = droppedFile
+      ? droppedFile.name
+        ? `Dropped file ready: ${droppedFile.name}`
+        : 'Dropped file ready.'
+      : '';
   }
 
   function snapshot(): Snapshot {
@@ -488,13 +491,31 @@ export function mount(
     invalidate();
   }
   function clearSelectedFile(): void {
+    const refocus = doc.activeElement === clearFileButton;
     droppedFile = undefined;
     fileInput.value = '';
     source.value = 'file';
     syncFileControls();
     invalidate();
+    if (refocus) fileInput.focus();
+  }
+  function hasFileDrag(event: DragEvent): boolean {
+    const types = event.dataTransfer?.types;
+    return Boolean(types && Array.from(types).includes('Files'));
+  }
+  function isDirectoryDrop(event: DragEvent): boolean {
+    const items = event.dataTransfer?.items;
+    if (!items) return false;
+    for (const item of Array.from(items)) {
+      const entry = (
+        item as DataTransferItem & { webkitGetAsEntry?: () => { isDirectory?: boolean } | null }
+      ).webkitGetAsEntry?.();
+      if (entry?.isDirectory) return true;
+    }
+    return false;
   }
   function onDragOver(event: DragEvent): void {
+    if (!hasFileDrag(event)) return;
     event.preventDefault();
     if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy';
     dropZone.classList.add('drop-active');
@@ -505,8 +526,14 @@ export function mount(
     }
   }
   function onDrop(event: DragEvent): void {
-    event.preventDefault();
     dropZone.classList.remove('drop-active');
+    if (!hasFileDrag(event)) return;
+    event.preventDefault();
+    if (isDirectoryDrop(event)) {
+      invalidate();
+      showError(new InputError('Drop a CSV file, not a folder.'));
+      return;
+    }
     const files = event.dataTransfer?.files;
     if (!files || files.length === 0) return;
     if (files.length > 1) {
@@ -521,6 +548,17 @@ export function mount(
     invalidate();
   }
   syncFileControls();
+  doc.body.addEventListener('dragover', (event) => {
+    if (!dropZone.contains(event.target as Node | null) && hasFileDrag(event)) {
+      event.preventDefault();
+      if (event.dataTransfer) event.dataTransfer.dropEffect = 'none';
+    }
+  });
+  doc.body.addEventListener('drop', (event) => {
+    if (!dropZone.contains(event.target as Node | null) && hasFileDrag(event)) {
+      event.preventDefault();
+    }
+  });
   dropZone.addEventListener('dragenter', onDragOver);
   dropZone.addEventListener('dragover', onDragOver);
   dropZone.addEventListener('dragleave', onDragLeave);

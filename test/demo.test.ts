@@ -755,52 +755,93 @@ describe('category detail triage', () => {
 describe('drag-and-drop CSV upload', () => {
   beforeEach(() => load());
 
-  function dragEvent(type: string, files?: File[], relatedTarget?: Node | null): Event {
+  type DragInit = {
+    files?: File[];
+    types?: string[];
+    items?: Array<{ kind?: string; webkitGetAsEntry?: () => { isDirectory?: boolean } | null }>;
+    relatedTarget?: Node | null;
+  };
+
+  function dragEvent(type: string, init: DragInit = {}): Event {
     const event = new Event(type, { bubbles: true, cancelable: true }) as Event & {
-      dataTransfer?: { files: File[]; dropEffect: string };
+      dataTransfer?: {
+        files: File[];
+        types: string[];
+        items?: DragInit['items'];
+        dropEffect: string;
+      };
       relatedTarget?: Node | null;
     };
-    if (files !== undefined) {
-      event.dataTransfer = { files, dropEffect: '' };
+    if (init.files !== undefined || init.types !== undefined || init.items !== undefined) {
+      const files = init.files ?? [];
+      event.dataTransfer = {
+        files,
+        types: init.types ?? ['Files'],
+        ...(init.items !== undefined ? { items: init.items } : {}),
+        dropEffect: '',
+      };
     }
-    if (relatedTarget !== undefined) {
-      event.relatedTarget = relatedTarget;
+    if (init.relatedTarget !== undefined) {
+      event.relatedTarget = init.relatedTarget;
     }
     return event;
   }
 
-  it('highlights the drop zone on dragover and clears only when leaving it', () => {
+  it('highlights the drop zone only for file drags and clears when leaving the zone or window', () => {
     const zone = $('drop-zone');
-    const over = dragEvent('dragover', []);
+
+    // Plain-text drags do not hijack or highlight the drop zone.
+    const textDrag = dragEvent('dragover', { types: ['text/plain'] });
+    zone.dispatchEvent(textDrag);
+    expect(textDrag.defaultPrevented).toBe(false);
+    expect(zone.classList.contains('drop-active')).toBe(false);
+
+    const over = dragEvent('dragover', { files: [] });
     zone.dispatchEvent(over);
     expect(over.defaultPrevented).toBe(true);
     expect(zone.classList.contains('drop-active')).toBe(true);
 
     // Moving to a child node inside the drop zone keeps the highlight.
-    zone.dispatchEvent(dragEvent('dragleave', undefined, $('file')));
+    zone.dispatchEvent(dragEvent('dragleave', { relatedTarget: $('file') }));
     expect(zone.classList.contains('drop-active')).toBe(true);
 
-    // Leaving the drop zone removes the highlight.
-    zone.dispatchEvent(dragEvent('dragleave', undefined, $('text')));
+    // Leaving the drop zone (or browser window with relatedTarget=null) removes the highlight.
+    zone.dispatchEvent(dragEvent('dragleave', { relatedTarget: null }));
     expect(zone.classList.contains('drop-active')).toBe(false);
   });
 
-  it('checks a dropped CSV file, supports switching to pasted text, and clears cleanly', async () => {
+  it('prevents accidental browser navigation when dropping files outside the drop zone while keeping text drops intact', () => {
+    const outsideOver = dragEvent('dragover', { files: [] });
+    $('text').dispatchEvent(outsideOver);
+    expect(outsideOver.defaultPrevented).toBe(true);
+
+    const outsideDrop = dragEvent('drop', { files: [new File(['a\n'], 'a.csv')] });
+    $('text').dispatchEvent(outsideDrop);
+    expect(outsideDrop.defaultPrevented).toBe(true);
+    expect($('source-wrap').hidden).toBe(true);
+
+    const textDrop = dragEvent('drop', { types: ['text/plain'] });
+    $('text').dispatchEvent(textDrop);
+    expect(textDrop.defaultPrevented).toBe(false);
+  });
+
+  it('checks a dropped CSV file safely, resets source, revokes downloads on clear, and restores focus', async () => {
     const zone = $('drop-zone');
-    const dropped = new File(['id,cmd\n1,=calc\n'], 'dropped-private.csv', { type: 'text/csv' });
-    const drop = dragEvent('drop', [dropped]);
+    const dropped = new File(['id,cmd\n1,=calc\n'], '<img src=x onerror=alert(1)>.csv', { type: 'text/csv' });
+    const drop = dragEvent('drop', { files: [dropped] });
     zone.dispatchEvent(drop);
     expect(drop.defaultPrevented).toBe(true);
-    expect($('drop-status').hidden).toBe(false);
-    expect($('drop-status').textContent).toContain('dropped-private.csv');
+    expect($('drop-status').textContent).toBe('Dropped file ready: <img src=x onerror=alert(1)>.csv');
+    expect($('drop-status').querySelector('img')).toBeNull();
     expect($('source-wrap').hidden).toBe(false);
     expect($('clear-file').hidden).toBe(false);
 
-    await press('check');
+    $<HTMLInputElement>('escape-formulas').checked = true;
+    await press('clean');
     expect($('result-source').textContent).toBe('Input: selected file.');
-    expect($('status').textContent).toBe('1 data row, 2 columns. 1 issue found.');
+    expect($('status').textContent).toContain('Formula cells escaped: 1.');
     $('report-download').click();
-    expect(await blobs[0]!.text()).not.toContain('dropped-private.csv');
+    expect(await blobs[1]!.text()).not.toContain('onerror');
 
     // Switching to empty pasted text never falls back to the dropped file.
     const source = $<HTMLSelectElement>('source');
@@ -809,23 +850,52 @@ describe('drag-and-drop CSV upload', () => {
     await press('check');
     expect($('status').textContent).toBe('Paste CSV text or switch to Selected file.');
 
-    // Clearing removes the dropped file and restores pasted-text-only state.
-    $('clear-file').click();
-    expect($('drop-status').hidden).toBe(true);
+    // Dropping a new file while on Pasted text switches back to Selected file.
+    zone.dispatchEvent(dragEvent('drop', { files: [new File(['id\n1\n'], '')] }));
+    expect(source.value).toBe('file');
+    expect($('drop-status').textContent).toBe('Dropped file ready.');
+
+    // Clearing revokes earlier downloads, restores focus to #file when focused, and falls back to pasted text.
+    const clearBtn = $<HTMLButtonElement>('clear-file');
+    clearBtn.focus();
+    clearBtn.click();
+    expect(document.activeElement).toBe($('file'));
+    expect($('drop-status').textContent).toBe('');
     expect($('source-wrap').hidden).toBe(true);
-    expect($('clear-file').hidden).toBe(true);
+    expect(clearBtn.hidden).toBe(true);
+    expect(revoked).toEqual(['blob:test/1', 'blob:test/2']);
     paste('id\n1\n');
     await press('check');
     expect($('result-source').textContent).toBe('Input: pasted text.');
     expect($('status').textContent).toBe('1 data row, 1 column. No issues found.');
   });
 
-  it('rejects dropping multiple files and ignores empty drops', async () => {
+  it('switches cleanly between a dropped file and a file chosen via the file input', async () => {
     const zone = $('drop-zone');
-    zone.dispatchEvent(dragEvent('drop', []));
+    zone.dispatchEvent(dragEvent('drop', { files: [new File(['a\n=1\n'], 'dropped.csv')] }));
+    choose(new File(['a,b\n1,2\n'], 'picked.csv'));
+    expect($('drop-status').textContent).toBe('');
+    await press('check');
+    expect($('status').textContent).toBe('1 data row, 2 columns. No issues found.');
+  });
+
+  it('rejects folders and multiple files, and ignores empty or non-file drops', () => {
+    const zone = $('drop-zone');
+    zone.dispatchEvent(dragEvent('drop', { types: ['text/plain'] }));
+    zone.dispatchEvent(dragEvent('drop', { files: [] }));
     expect($('source-wrap').hidden).toBe(true);
 
-    zone.dispatchEvent(dragEvent('drop', [new File(['a\n'], 'a.csv'), new File(['b\n'], 'b.csv')]));
+    zone.dispatchEvent(
+      dragEvent('drop', {
+        files: [new File([''], 'folder')],
+        items: [{ kind: 'file', webkitGetAsEntry: () => ({ isDirectory: true }) }],
+      }),
+    );
+    expect($('status').className).toBe('error');
+    expect($('status').textContent).toBe('Drop a CSV file, not a folder.');
+    expect($('source-wrap').hidden).toBe(true);
+
+    zone.dispatchEvent(dragEvent('drop', { files: [new File(['a\n'], 'a.csv'), new File(['b\n'], 'b.csv')] }));
     expect($('status').className).toBe('error');
     expect($('status').textContent).toBe('Drop one CSV file at a time.');
     expect($('source-wrap').hidden).toBe(true);
