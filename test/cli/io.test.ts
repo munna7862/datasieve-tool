@@ -55,8 +55,21 @@ describe('readInputFile', () => {
     await expect(readInputFile(fifo)).rejects.toThrow(/not a regular file/);
   });
 
-  it('refuses a character device', async () => {
+  it.skipIf(process.platform === 'win32')('refuses a character device', async () => {
     await expect(readInputFile('/dev/null')).rejects.toThrow(/not a regular file/);
+  });
+
+  it('refuses non-regular file handles on all platforms', async () => {
+    let closed = false;
+    const device = {
+      stat: async () => ({ isFile: () => false, isDirectory: () => false, size: 0 }),
+      read: async () => ({ bytesRead: 0 }),
+      close: async () => {
+        closed = true;
+      },
+    };
+    await expect(readInputHandle(device, 'device.csv')).rejects.toThrow(/not a regular file/);
+    expect(closed).toBe(true);
   });
 
   it('explains a missing file, directory, and unreadable file', async () => {
