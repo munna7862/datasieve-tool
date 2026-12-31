@@ -49,6 +49,7 @@ export function processJob({ text, delimiter, options, preview }: Job) {
     lines: report.issues.map(issue => issue.row === undefined ? undefined : parsed.rowLines[issue.row - 1]),
     counts: cleaned?.counts,
     before: cleaned?.before.issueCount,
+    beforeCounts: cleaned?.before.countsByCode,
     output: preview ? undefined : cleaned?.text,
   };
 }
@@ -143,6 +144,8 @@ export function mount(
   const delimiterSelect = el<HTMLSelectElement>(doc, 'delimiter');
   const status = el<HTMLParagraphElement>(doc, 'status');
   const table = el<HTMLTableElement>(doc, 'issues');
+  const impactPanel = el(doc, 'impact');
+  const impactRows = el(doc, 'impact-rows');
   const caption = el<HTMLTableCaptionElement>(doc, 'issues-caption');
   const downloadWrap = el<HTMLParagraphElement>(doc, 'download-wrap');
   const download = el<HTMLAnchorElement>(doc, 'download');
@@ -221,12 +224,42 @@ export function mount(
     }
   });
 
+  function clearImpact(): void {
+    impactPanel.hidden = true;
+    impactRows.replaceChildren();
+  }
+
+  function showImpact({ beforeCounts, report }: Result, preview: boolean): void {
+    if (!beforeCounts) return;
+    // Use full aggregate counts, never the capped diagnostic sample.
+    for (const code of ISSUE_CODES) {
+      const before = beforeCounts[code] ?? 0;
+      const after = report.countsByCode[code] ?? 0;
+      if (!before && !after) continue;
+      const row = doc.createElement('tr');
+      const label = doc.createElement('th');
+      label.scope = 'row';
+      label.textContent = code.replaceAll('_', ' ');
+      row.append(label);
+      const delta = after - before;
+      for (const value of [before, after, delta > 0 ? '+' + delta : delta]) {
+        const cell = doc.createElement('td');
+        cell.textContent = String(value);
+        row.append(cell);
+      }
+      impactRows.append(row);
+    }
+    el(doc, 'impact-caption').textContent = preview ? 'Proposed issue counts' : 'Cleaned copy issue counts';
+    impactPanel.hidden = !impactRows.childElementCount;
+  }
+
   /** Drop pending work and anything shown for an earlier input. */
   function invalidate(): void {
     generation += 1;
     active?.abort();
     clearDownload();
     clearReport();
+    clearImpact();
     table.hidden = true;
     el(doc, 'details').hidden = true;
     tbody.replaceChildren();
@@ -292,6 +325,7 @@ export function mount(
     el(doc, 'details').hidden = true;
     clearDownload();
     clearReport();
+    clearImpact();
     el(doc, 'totals').textContent = '';
     status.className = 'error';
     status.textContent =
@@ -337,6 +371,7 @@ export function mount(
         showReport(result, 'input');
         return;
       }
+      showImpact(result, mode === 'preview');
       const impact = `Issues before: ${result.before}. Issues after: ${report.issueCount}.`;
       if (mode === 'preview') {
         status.textContent = `Preview only. Blank rows removed: ${counts.blankRowsDropped}. Cells trimmed: ${counts.cellsTrimmed}. Formula cells escaped: ${counts.formulaCellsEscaped}. ${impact} Original unchanged.`;

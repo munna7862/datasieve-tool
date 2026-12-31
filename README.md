@@ -117,3 +117,5 @@ MIT
 ### Browser processing and limits
 
 Serve the built demo locally as above. Checking, previewing and exporting use the same local JavaScript bundle in a module worker. Editing inputs stops pending processing. If the worker cannot be created or loaded, processing runs on the page and large files may briefly block interaction. File decoding and rendering still run on the page. The table lists the first 1,000 issues in order, with exact totals by code. On narrow screens focus the issue region and use horizontal scrolling. Preview rows and lines refer to the proposed output. A cell can count toward both trimming and escaping.
+
+Preview and Make cleaned copy compare issue counts by category across the entire CSV, even if only the first 1,000 details are shown. Positive changes mean more occurrences. For example, trimming can remove a whitespace warning and introduce a duplicate row while the total stays the same. The comparison tracks counts only. The diagnostic download still describes the selected stage.
