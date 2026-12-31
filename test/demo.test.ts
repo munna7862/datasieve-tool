@@ -484,3 +484,74 @@ describe('explicit diagnostic report download', () => {
     expect(await report()).toMatchObject({ stage: 'input', issueCount: 1 });
   });
 });
+
+describe('explicit browser input selection', () => {
+  beforeEach(() => load());
+
+  function switchTo(value: 'text' | 'file'): void {
+    const source = $<HTMLSelectElement>('source');
+    source.value = value;
+    source.dispatchEvent(new Event('change'));
+  }
+
+  it('uses the displayed source for checks, preview and both downloads', async () => {
+    expect($('source-wrap').hidden).toBe(true);
+    choose(new File(['id,name\n1,A\n'], 'private.csv'));
+    expect($('source-wrap').hidden).toBe(false);
+    paste('id\n=1\n');
+    $('text').dispatchEvent(new Event('input'));
+    await press('check');
+    expect($('result-source').textContent).toBe('Input: selected file.');
+    expect($('status').textContent).toContain('No issues found.');
+    switchTo('text');
+    expect($('result-source').textContent).toBe('');
+    await press('check');
+    expect($('status').textContent).toContain('1 issue found');
+    expect($('result-source').textContent).toBe('Input: pasted text.');
+    $<HTMLInputElement>('escape-formulas').checked = true;
+    await press('preview');
+    expect($('status').textContent).toContain('Formula cells escaped: 1');
+    await press('clean');
+    expect(await blobs[0]?.text()).toBe("id\n'=1\n");
+    $('report-download').click();
+    expect(JSON.parse(await blobs[1]!.text())).toMatchObject({ stage: 'cleaned', columnCount: 1 });
+    switchTo('file');
+    expect(revoked).toEqual(['blob:test/1', 'blob:test/2']);
+    expect($('report-wrap').hidden).toBe(true);
+    expect($('download').hasAttribute('href')).toBe(false);
+    await press('check');
+    expect($('status').textContent).toContain('2 columns');
+    expect($<HTMLTextAreaElement>('text').value).toBe('id\n=1\n');
+  });
+
+  it('does not silently use a file for empty text and resets on file replacement or removal', async () => {
+    choose(new File(['a\n1\n'], 'a.csv'));
+    switchTo('text');
+    await press('check');
+    expect($('status').textContent).toBe('Paste CSV text or switch to Selected file.');
+    expect($('report-wrap').hidden).toBe(true);
+    paste('pasted\n=1\n');
+    $('file').dispatchEvent(new Event('cancel'));
+    expect($<HTMLSelectElement>('source').value).toBe('text');
+    choose(new File(['b,c\n1,2\n'], 'b.csv'));
+    expect($<HTMLSelectElement>('source').value).toBe('file');
+    await press('check');
+    expect($('status').textContent).toContain('2 columns');
+    choose(undefined);
+    expect($('source-wrap').hidden).toBe(true);
+    await press('check');
+    expect($('status').textContent).toContain('1 issue found');
+  });
+
+  it('drops a delayed read even after switching away and back', async () => {
+    const slow = deferredFile('slow.csv', 'id\n1\n');
+    choose(slow.file);
+    await press('check');
+    switchTo('text');
+    switchTo('file');
+    slow.resolve();
+    await flush();
+    expect($('status').textContent).toBe('');
+    expect($('report-wrap').hidden).toBe(true);
+  });
+});
