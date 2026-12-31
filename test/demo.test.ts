@@ -555,3 +555,56 @@ describe('explicit browser input selection', () => {
     expect($('report-wrap').hidden).toBe(true);
   });
 });
+
+describe('cleaning impact by category', () => {
+  beforeEach(() => load());
+  const rows = () => Array.from(document.querySelectorAll('#impact-rows tr'),
+    row => Array.from(row.children, cell => cell.textContent));
+
+  it('surfaces a new duplicate even when the total issue count does not change', async () => {
+    paste('id\nx\n x\n');
+    $<HTMLInputElement>('trim').checked = true;
+    for (const mode of ['preview', 'clean'] as const) {
+      await press(mode);
+      expect($('status').textContent).toContain('Issues before: 1. Issues after: 1.');
+      expect($('impact').hidden).toBe(false);
+      expect($('impact-caption').textContent).toContain(mode === 'preview' ? 'Proposed' : 'Cleaned copy');
+      expect(rows()).toEqual([
+        ['duplicate row', '0', '1', '+1'],
+        ['cell whitespace', '1', '0', '-1'],
+      ]);
+    }
+    $('report-download').click();
+    expect(JSON.parse(await blobs[1]!.text())).not.toHaveProperty('beforeCounts');
+    await press('check');
+    expect(rows()).toEqual([]);
+    expect($('impact').hidden).toBe(true);
+  });
+
+  it('compares full counts beyond the detail cap, including unchanged categories', async () => {
+    paste('value\n' + '=x\n'.repeat(1002));
+    $<HTMLInputElement>('escape-formulas').checked = true;
+    await press('preview');
+    expect(rows()).toEqual([
+      ['duplicate row', '1001', '1001', '0'],
+      ['formula risk', '1002', '0', '-1002'],
+    ]);
+    $('text').dispatchEvent(new Event('input'));
+    expect(rows()).toEqual([]);
+    expect($('impact').hidden).toBe(true);
+  });
+
+  it('keeps the panel hidden for clean inputs and clears it on errors', async () => {
+    $<HTMLInputElement>('trim').checked = true;
+    paste('id\nx\n');
+    await press('preview');
+    expect($('impact').hidden).toBe(true);
+    paste('id\n x\n');
+    await press('preview');
+    expect(rows()).toEqual([['cell whitespace', '1', '0', '-1']]);
+    paste('id\n"open');
+    await press('clean');
+    expect(rows()).toEqual([]);
+    expect($('impact').hidden).toBe(true);
+  });
+});
