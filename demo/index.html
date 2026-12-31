@@ -99,9 +99,14 @@
           <p id="report-status" role="status" aria-live="polite"></p>
         </div>
         <p id="totals" aria-live="polite"></p>
+        <div id="filter-wrap" hidden>
+          <label for="issue-filter">Issue details to show</label>
+          <select id="issue-filter" aria-describedby="filter-note"></select>
+          <p id="filter-note" class="hint">The overall view lists the first 1,000 issues. A category lists its first 100 even if they occur later. JSON download is always the overall report.</p>
+        </div>
         <div hidden id="details" class="scroll" role="region" aria-label="Issue details" tabindex="0">
         <table id="issues" hidden>
-          <caption id="issues-caption">Issues</caption>
+          <caption id="issues-caption" aria-live="polite" aria-atomic="true">Issues</caption>
           <thead>
             <tr><th scope="col">Row (line)</th><th scope="col">Column</th><th scope="col">Severity</th><th scope="col">Code</th><th scope="col">What it means</th></tr>
           </thead>
